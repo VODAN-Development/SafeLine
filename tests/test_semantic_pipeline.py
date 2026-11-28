@@ -1,0 +1,133 @@
+import csv
+import os
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch, Mock
+
+from pyshacl import validate
+from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
+from rdflib.compare import isomorphic
+
+import app as web
+from csv_reports_to_rdf import BASE, HDS, SORD, build_graph, validated_graph
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = URIRef("urn:safeline:test:release:v1")
+
+
+class PipelineTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.csv = Path(directory.name) / "test.csv"
+
+    def write(self, count="2", category="Sexual Assault", copies=1):
+        with self.csv.open("w", encoding="utf-8-sig", newline="") as output:
+            writer = csv.writer(output)
+            writer.writerow(["incident_id", "violence_type", "num_victims", "incident_date"])
+            writer.writerows([["TEST-01", category, count, "2026-01-02"]] * copies)
+
+    def test_field_inventory_and_ontology_alignment(self):
+        import re
+        from schema import SCHEMA as fields
+
+        table = (ROOT / "docs/field-mapping.md").read_text()
+        rows = re.findall(r"^\| ([a-z_]+) \|", table, re.MULTILINE)
+        self.assertCountEqual(rows, fields)
+        terms = Graph().parse(ROOT / "sord_ontology.ttl")
+        links = Graph().parse(ROOT / "sord_to_cdm_mapper.ttl")
+        self.assertIn((SORD.SexualViolenceIncident, RDFS.subClassOf, HDS.Incident), links)
+        self.assertIn((SORD.numberOfVictims, RDFS.subPropertyOf, HDS.victimCount), links)
+        self.assertIn((SORD.numberOfVictims, RDFS.domain, SORD.SexualViolenceIncident), terms)
+        with self.csv.open("w", encoding="utf-8", newline="") as output:
+            writer = csv.DictWriter(output, fieldnames=fields)
+            writer.writeheader()
+            values = {name: "synthetic" for name in fields}
+            for name in ("incident_date", "date_received", "date_recorded", "pub_date"):
+                values[name] = "2026-01-02"
+            for name in ("latitude", "longitude", "num_victims", "num_perpetrators", "victim_age"):
+                values[name] = "2"
+            writer.writerow(values)
+        for subject, predicate, obj in validated_graph(self.csv):
+            for term in (predicate, obj):
+                if str(term).startswith(str(SORD)):
+                    self.assertIn((term, RDF.type, None), terms)
+
+    def test_semantics_and_repeatability(self):
+        self.write()
+        graph = validated_graph(self.csv)
+        incident = URIRef(BASE + "TEST-01")
+        for pair in [(RDF.type, HDS.Incident), (HDS.victimCount, Literal(2)),
+                     (SORD.violenceType, Literal("Sexual Assault")),
+                     (HDS.incidentDomain, HDS.sexualViolence)]:
+            self.assertIn((incident, *pair), graph)
+        self.assertTrue(isomorphic(graph, build_graph(self.csv)))
+
+    def test_zero_missing_and_unspecified_domain(self):
+        self.write("0.0", "Other")
+        graph = validated_graph(self.csv)
+        self.assertIn((None, HDS.victimCount, Literal(0)), graph)
+        self.assertNotIn((None, HDS.incidentDomain, None), graph)
+        self.write("")
+        self.assertNotIn((None, HDS.victimCount, None), validated_graph(self.csv))
+
+    def test_conflicting_input(self):
+        for count, copies in [("2.5", 1), ("-1", 1), ("2", 2)]:
+            with self.subTest(count=count, copies=copies):
+                self.write(count, copies=copies)
+                with self.assertRaises(ValueError):
+                    validated_graph(self.csv)
+
+    def test_shape_detects_missing_type_and_wrong_datatype(self):
+        self.write()
+        incident = URIRef(BASE + "TEST-01")
+        for triple in [(incident, RDF.type, HDS.Incident), (incident, HDS.victimCount, Literal(2))]:
+            graph = build_graph(self.csv)
+            graph.remove(triple)
+            if triple[1] == HDS.victimCount:
+                graph.add((incident, HDS.victimCount, Literal("two")))
+            conforms, _, _ = validate(graph, shacl_graph=str(ROOT / "ontology/safeline-shapes-v1.ttl"))
+            self.assertFalse(conforms)
+
+    def test_static_form_csv_upload_query_correction_and_rejection(self):
+        store = Dataset()
+        other = URIRef("urn:safeline:test:other")
+        marker = (other, RDF.type, other)
+        store.graph(other).add(marker)
+
+        def receive(url, data, auth, timeout):
+            self.assertEqual(url, "https://example.invalid/repositories/test")
+            self.assertEqual(data["infer"], "false")
+            store.update(data["query"])
+            return Mock()
+
+        with patch.multiple(web, CSV_FILE=str(self.csv), AG_BASE_URL="https://example.invalid",
+                            AG_REPO="test", AG_USER="test", AG_PASSWORD="test"), \
+             patch.dict(os.environ, {"AG_RELEASE_GRAPH": str(TARGET), "HDS_MODEL_SOURCE": "",
+                                     "SAFELINE_RELEASE_CSV": ""}), \
+             patch.dict(web.app.config, SECRET_KEY="test"), \
+             patch.object(web.requests, "post", side_effect=receive) as upload:
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reporter"
+            self.assertEqual(client.get("/form").status_code, 200)
+            response = client.post("/submit", data={"incident_id": "TEST-01", "incident_date": "2026-01-02",
+                                                    "num_victims": "2", "violence_type": "Sexual Assault"})
+            self.assertEqual(response.status_code, 200)
+            with client.session_transaction() as session:
+                session["role"] = "reviewer"
+            route = "/convert_and_upload_allegrograph"
+            query = (ROOT / "queries/hds-incident-counts.rq").read_text()
+            for count in [2, 2, 3]:
+                if count == 3:
+                    self.write("3")
+                self.assertEqual(client.post(route).status_code, 200)
+                result = list(store.query(query))
+                self.assertEqual(result, [(TARGET, Literal(1), Literal(count))])
+            previous = set(store.graph(TARGET))
+            self.write("bad")
+            self.assertEqual(client.post(route).status_code, 422)
+            self.assertEqual(upload.call_count, 3)
+            self.assertEqual(set(store.graph(TARGET)), previous)
+            self.assertIn(marker, store.graph(other))

@@ -1,0 +1,10 @@
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release (COUNT(DISTINCT ?incident) AS ?incidents) (SUM(?count) AS ?victims)
+WHERE {
+  GRAPH ?release {
+    ?incident a hds:Incident .
+    OPTIONAL { ?incident hds:victimCount ?count }
+  }
+}
+GROUP BY ?release
+ORDER BY ?release

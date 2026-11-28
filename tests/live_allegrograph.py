@@ -1,0 +1,67 @@
+"""Run manually against an existing local test repository with synthetic data."""
+import csv
+import os
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import app as web
+import requests
+
+
+def main():
+    if urlsplit(web.AG_BASE_URL or "").hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise SystemExit("Set AG_BASE_URL to the local test server.")
+    if not all([web.AG_REPO, web.AG_USER, web.AG_PASSWORD]):
+        raise SystemExit("Configure the local test repository and credentials.")
+    url = web.AG_BASE_URL.rstrip("/").removesuffix("/webview") + "/repositories/" + web.AG_REPO
+    auth = (web.AG_USER, web.AG_PASSWORD)
+    target = "urn:safeline:test:" + uuid4().hex
+    other = target + ":other"
+
+    def query(sparql, results=False):
+        headers = {"Accept": "application/sparql-results+json"} if results else {}
+        response = requests.post(url, data={"query": sparql, "infer": "false"}, headers=headers,
+                                 auth=auth, timeout=20)
+        response.raise_for_status()
+        if results:
+            return response.json()
+
+    with TemporaryDirectory() as temp, patch.object(web, "CSV_FILE", str(Path(temp) / "test.csv")), \
+         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE=""), \
+         patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
+        client = web.app.test_client()
+        with client.session_transaction() as session:
+            session["role"] = "reporter"
+        data = dict(incident_id="TEST-01", incident_date="2026-01-02",
+                    violence_type="Sexual Assault", num_victims="2")
+        assert client.post("/submit", data=data).status_code == 200
+        with client.session_transaction() as session:
+            session["role"] = "reviewer"
+        try:
+            query(f"INSERT DATA {{ GRAPH <{other}> {{ <{other}> a <{other}> }} }}")
+            for value, expected in [(None, 2), (None, 2), ("3", 3), ("invalid", 3)]:
+                if value is not None:
+                    data["num_victims"] = value
+                    with open(web.CSV_FILE, "w", newline="", encoding="utf-8") as output:
+                        writer = csv.DictWriter(output, fieldnames=data)
+                        writer.writeheader()
+                        writer.writerow(data)
+                response = client.post("/convert_and_upload_allegrograph")
+                assert response.status_code == (422 if value == "invalid" else 200), response.json
+                result = query(f"""PREFIX hds: <urn:safeline:provisional:hds:>
+                    SELECT ?value WHERE {{ GRAPH <{target}> {{
+                    ?incident a hds:Incident ; hds:victimCount ?value }} }}""", True)
+                assert [int(row["value"]["value"]) for row in result["results"]["bindings"]] == [expected]
+            assert query(f"ASK {{ GRAPH <{other}> {{ <{other}> a <{other}> }} }}", True)["boolean"]
+        finally:
+            query(f"DROP SILENT GRAPH <{target}>; DROP SILENT GRAPH <{other}>")
+    print("Local AllegroGraph release checks passed.")
+
+
+if __name__ == "__main__":
+    main()

@@ -81,7 +81,7 @@ sord:recordedDate a owl:DatatypeProperty ;
 sord:incidentDate a owl:DatatypeProperty ;
     rdfs:label "incident date"@en ;
     rdfs:domain sord:SexualViolenceIncident ;
-    rdfs:range xsd:string .
+    rdfs:range xsd:date .
 
 sord:incidentType a owl:DatatypeProperty ;
     rdfs:label "incident type"@en ;
@@ -133,7 +133,7 @@ sord:camp a owl:DatatypeProperty ;
 
 sord:numberOfVictims a owl:DatatypeProperty ;
     rdfs:label "number of victims"@en ;
-    rdfs:domain sord:Victim ;
+    rdfs:domain sord:SexualViolenceIncident ;
     rdfs:range xsd:integer .
 
 sord:age a owl:DatatypeProperty ;
@@ -197,3 +197,24 @@ sord:inputBy a owl:DatatypeProperty ;
 sord:dateReportReceived a owl:DatatypeProperty ;
     rdfs:label "date report received"@en ;
     rdfs:range xsd:date .
+
+sord:country a owl:DatatypeProperty ;
+    rdfs:domain sord:Location ; rdfs:range xsd:string .
+
+sord:state a owl:DatatypeProperty ;
+    rdfs:domain sord:Location ; rdfs:range xsd:string .
+
+sord:town a owl:DatatypeProperty ;
+    rdfs:domain sord:Location ; rdfs:range xsd:string .
+
+sord:village a owl:DatatypeProperty ;
+    rdfs:domain sord:Location ; rdfs:range xsd:string .
+
+sord:violenceType a owl:DatatypeProperty ;
+    rdfs:domain sord:SexualViolenceIncident ; rdfs:range xsd:string .
+
+sord:dateReportRecorded a owl:DatatypeProperty ;
+    rdfs:domain sord:SexualViolenceIncident ; rdfs:range xsd:date .
+
+sord:hasSource a owl:ObjectProperty ;
+    rdfs:domain sord:SexualViolenceIncident ; rdfs:range sord:Publication .

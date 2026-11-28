@@ -1,4 +1,8 @@
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify
+from rdflib import URIRef
+from urllib.parse import urlsplit
+from csv_reports_to_rdf import validated_graph
+from hds_model import DEFAULT_MODEL
 import csv
 import os
 import requests
@@ -139,12 +143,12 @@ def convert_and_upload():
     if "role" not in session:
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    ttl_path = "output.ttl"
     try:
-        from csv_reports_to_rdf import convert
-        convert(CSV_FILE, ttl_path)
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Conversion failed: {e}"}), 500
+        graph = validated_graph(os.getenv("SAFELINE_RELEASE_CSV") or CSV_FILE,
+                                os.getenv("HDS_MODEL_SOURCE") or DEFAULT_MODEL)
+        ttl_data = graph.serialize(format="turtle", encoding="utf-8")
+    except Exception:
+        return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
 
     try:
         ensure_fuseki_dataset("sord")
@@ -153,9 +157,6 @@ def convert_and_upload():
 
     data_url = f"{FUSEKI_BASE}/sord/data"
     try:
-        with open(ttl_path, "r", encoding="utf-8") as f:
-            ttl_data = f.read()
-
         headers = {"Content-Type": "text/turtle"}
         auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
         resp = requests.put(data_url, data=ttl_data, headers=headers, auth=auth, timeout=20)
@@ -179,43 +180,33 @@ def convert_and_upload_allegrograph():
     if "role" not in session:
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    ttl_path = "output.ttl"
+    graph_name = os.getenv("AG_RELEASE_GRAPH")
+    if not all([AG_BASE_URL, AG_REPO, AG_USER, AG_PASSWORD, graph_name]):
+        return jsonify(success=False, message="Configure AllegroGraph and AG_RELEASE_GRAPH."), 500
     try:
-        from csv_reports_to_rdf import convert
-        convert(CSV_FILE, ttl_path)
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Conversion failed: {e}"}), 500
-
-    if not all([AG_BASE_URL, AG_REPO, AG_USER, AG_PASSWORD]):
-        return jsonify({"success": False, "message": "AllegroGraph credentials not fully configured in environment."}), 500
-
-    # Clean up the base URL in case '/webview' was accidentally included in the .env
-    base_url = AG_BASE_URL.replace("/webview", "").rstrip("/")
-    data_url = f"{base_url}/repositories/{AG_REPO}/statements"
+        if not urlsplit(graph_name).scheme:
+            raise ValueError("Expected an absolute graph IRI")
+        target = URIRef(graph_name).n3()
+    except Exception:
+        return jsonify(success=False, message="Invalid release graph IRI."), 500
 
     try:
-        with open(ttl_path, "r", encoding="utf-8") as f:
-            ttl_data = f.read()
+        graph = validated_graph(os.getenv("SAFELINE_RELEASE_CSV") or CSV_FILE,
+                                os.getenv("HDS_MODEL_SOURCE") or DEFAULT_MODEL)
+    except Exception:
+        return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
 
-        headers = {"Content-Type": "text/turtle"}
-        auth = HTTPBasicAuth(AG_USER, AG_PASSWORD)
-        
-        # Allegrograph uses POST to /statements for inserting new data
-        resp = requests.post(data_url, data=ttl_data, headers=headers, auth=auth, timeout=20)
-
-        if resp.status_code not in (200, 201, 204):
-            return jsonify({
-                "success": False,
-                "message": f"AllegroGraph upload failed (HTTP {resp.status_code}): {resp.text[:200]}"
-            }), 502
-
-    except requests.exceptions.RequestException as e:
-        return jsonify({
-            "success": False,
-            "message": f"Could not reach AllegroGraph at {data_url}: {e}"
-        }), 502
-
-    return jsonify({"success": True, "message": "Data converted and uploaded to AllegroGraph successfully."})
+    base_url = AG_BASE_URL.rstrip("/").removesuffix("/webview")
+    url = f"{base_url}/repositories/{AG_REPO}"
+    triples = graph.serialize(format="nt")
+    update = f"CLEAR SILENT GRAPH {target}; INSERT DATA {{ GRAPH {target} {{ {triples} }} }}"
+    try:
+        response = requests.post(url, data={"query": update, "infer": "false"},
+                                 auth=HTTPBasicAuth(AG_USER, AG_PASSWORD), timeout=20)
+        response.raise_for_status()
+    except requests.exceptions.RequestException:
+        return jsonify(success=False, message="AllegroGraph release request failed."), 502
+    return jsonify(success=True, message="Validated release uploaded to AllegroGraph.")
 
 if __name__ == "__main__":
     app.run(debug=False)

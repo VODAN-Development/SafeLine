@@ -1,4 +1,10 @@
 import csv
+from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
+from pathlib import Path
+
+from hds_model import DEFAULT_MODEL, load_hds_model
+from rdflib import OWL, SKOS
 from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
@@ -6,19 +12,47 @@ SORD = Namespace("http://fieldlab2.org/ontology/sord#")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
-def convert(csv_file, output_file):
+HDS = Namespace("urn:safeline:provisional:hds:")
+
+
+def optional_integer(value):
+    if value in (None, "", "None"):
+        return None
+    try:
+        number = Decimal(value)
+    except InvalidOperation as exc:
+        raise ValueError("Invalid integer field") from exc
+    if not number.is_finite() or number != number.to_integral_value() or number < 0:
+        raise ValueError("Expected a nonnegative whole number")
+    return Literal(int(number), datatype=XSD.integer)
+
+
+def build_graph(csv_file, model_source=DEFAULT_MODEL):
+    model = load_hds_model(model_source)
+    for term, kind in [(HDS.Incident, OWL.Class), (HDS.incidentDomain, OWL.ObjectProperty),
+                       (HDS.sexualViolence, SKOS.Concept), (HDS.victimCount, OWL.DatatypeProperty)]:
+        if (term, RDF.type, kind) not in model:
+            raise ValueError(f"HDS model lacks required declaration for {term}")
+    seen = set()
     g = Graph()
+    g.bind("hds", HDS)
     g.bind("sord", SORD)
     g.bind("schema", SCHEMA)
     g.bind("geo", GEO)
 
-    with open(csv_file, newline="", encoding="utf-8") as f:
+    with open(csv_file, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
 
+        if not reader.fieldnames or "incident_id" not in reader.fieldnames:
+            raise ValueError("Missing incident_id column")
         for row in reader:
             incident_id = row.get("incident_id")
-            if not incident_id:
-                continue  # skip empty rows
+            if not incident_id or not incident_id.strip() or incident_id in seen:
+                raise ValueError(f"Missing or duplicate incident ID on CSV line {reader.line_num}")
+            seen.add(incident_id)
+            incident_id = quote(incident_id, safe="")
+            if incident_id.startswith(("location_", "victim_", "perp_", "publication_")):
+                raise ValueError("Incident ID conflicts with the related entity namespace")
 
             # -------------------------
             # URIs for this incident
@@ -32,6 +66,13 @@ def convert(csv_file, output_file):
             # -------------------------
             # INCIDENT
             # -------------------------
+            g.add((incident_uri, RDF.type, HDS.Incident))
+            if row.get("violence_type") in ("Rape", "Sexual Assault"):
+                g.add((incident_uri, HDS.incidentDomain, HDS.sexualViolence))
+            count = optional_integer(row.get("num_victims"))
+            if count is not None:
+                g.add((incident_uri, HDS.victimCount, count))
+                g.add((incident_uri, SORD.numberOfVictims, count))
             g.add((incident_uri, RDF.type, SORD.SexualViolenceIncident))
 
             if row.get("org_id"):
@@ -84,10 +125,8 @@ def convert(csv_file, output_file):
             g.add((incident_uri, SORD.hasVictim, victim_uri))
             g.add((victim_uri, RDF.type, SORD.Victim))
 
-            if row.get("num_victims") and row["num_victims"] != "None":
-                g.add((incident_uri, SORD.numberOfVictims, Literal(int(float(row["num_victims"])))))
             if row.get("victim_age") and row["victim_age"] != "None":
-                g.add((victim_uri, SORD.age, Literal(int(float(row["victim_age"])))))
+                g.add((victim_uri, SORD.age, optional_integer(row["victim_age"])))
             if row.get("victim_gender"):
                 g.add((victim_uri, SORD.gender, Literal(row["victim_gender"])))
 
@@ -98,7 +137,7 @@ def convert(csv_file, output_file):
             g.add((perp_uri, RDF.type, SORD.Perpetrator))
 
             if row.get("num_perpetrators") and row["num_perpetrators"] != "None":
-                g.add((perp_uri, SORD.numberOfPerpetrators, Literal(int(float(row["num_perpetrators"])))))
+                g.add((perp_uri, SORD.numberOfPerpetrators, optional_integer(row["num_perpetrators"])))
             if row.get("perp_affiliation"):
                 g.add((perp_uri, SORD.affiliation, Literal(row["perp_affiliation"])))
 
@@ -115,7 +154,21 @@ def convert(csv_file, output_file):
             if row.get("pub_link"):
                 g.add((pub_uri, SCHEMA.url, Literal(row["pub_link"])))
 
-    # -------------------------
-    # Save the RDF graph
-    # -------------------------
-    g.serialize(destination=output_file, format="turtle")
+    return g
+
+
+def validated_graph(csv_file, model_source=DEFAULT_MODEL):
+    from pyshacl import validate
+
+    graph = build_graph(csv_file, model_source)
+    if not graph:
+        raise ValueError("Empty release")
+    conforms, _, _ = validate(graph, shacl_graph=str(Path(__file__).with_name("ontology") / "safeline-shapes-v1.ttl"),
+                              inference="none")
+    if not conforms:
+        raise ValueError("Release failed SafeLine SHACL v1 validation")
+    return graph
+
+
+def convert(csv_file, output_file, model_source=DEFAULT_MODEL):
+    validated_graph(csv_file, model_source).serialize(destination=output_file, format="turtle")
