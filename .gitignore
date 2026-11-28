@@ -4,6 +4,7 @@ docs/
 CONTRIBUTING.md
 requirements.txt
 output.ttl
+.venv
 
 # Environment variables
 .env
