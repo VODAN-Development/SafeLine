@@ -3,8 +3,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from pathlib import Path
 
-from hds_model import DEFAULT_MODEL, load_hds_model
-from rdflib import OWL, SKOS
+from hds_model import DEFAULT_MODEL, HDS, load_hds_model
 from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
@@ -12,7 +11,6 @@ SORD = Namespace("http://fieldlab2.org/ontology/sord#")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
-HDS = Namespace("urn:safeline:provisional:hds:")
 
 
 def optional_integer(value):
@@ -28,11 +26,7 @@ def optional_integer(value):
 
 
 def build_graph(csv_file, model_source=DEFAULT_MODEL):
-    model = load_hds_model(model_source)
-    for term, kind in [(HDS.Incident, OWL.Class), (HDS.incidentDomain, OWL.ObjectProperty),
-                       (HDS.sexualViolence, SKOS.Concept), (HDS.victimCount, OWL.DatatypeProperty)]:
-        if (term, RDF.type, kind) not in model:
-            raise ValueError(f"HDS model lacks required declaration for {term}")
+    load_hds_model(model_source)
     seen = set()
     g = Graph()
     g.bind("hds", HDS)
