@@ -19,6 +19,9 @@ def main():
     if not all([web.AG_REPO, web.AG_USER, web.AG_PASSWORD]):
         raise SystemExit("Configure the local test repository and credentials.")
     url = web.AG_BASE_URL.rstrip("/").removesuffix("/webview") + "/repositories/" + web.AG_REPO
+    if not __debug__:
+        raise SystemExit("Run without Python optimization to enable the acceptance checks.")
+    aggregate = (Path(__file__).resolve().parents[1] / "queries/hds-incident-counts.rq").read_text()
     auth = (web.AG_USER, web.AG_PASSWORD)
     target = "urn:safeline:test:" + uuid4().hex
     other = target + ":other"
@@ -53,10 +56,11 @@ def main():
                         writer.writerow(data)
                 response = client.post("/convert_and_upload_allegrograph")
                 assert response.status_code == (422 if value == "invalid" else 200), response.json
-                result = query(f"""PREFIX hds: <urn:safeline:provisional:hds:>
-                    SELECT ?value WHERE {{ GRAPH <{target}> {{
-                    ?incident a hds:Incident ; hds:victimCount ?value }} }}""", True)
-                assert [int(row["value"]["value"]) for row in result["results"]["bindings"]] == [expected]
+                result = query(aggregate, True)
+                rows = [row for row in result["results"]["bindings"] if row["release"]["value"] == target]
+                counts = [(int(row["incidents"]["value"]), int(row["victims"]["value"])) for row in rows]
+                assert counts == [(1, expected)], counts
+                print(f"HTTP {response.status_code}; incidents=1, victims={expected}", flush=True)
             assert query(f"ASK {{ GRAPH <{other}> {{ <{other}> a <{other}> }} }}", True)["boolean"]
         finally:
             query(f"DROP SILENT GRAPH <{target}>; DROP SILENT GRAPH <{other}>")
