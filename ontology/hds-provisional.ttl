@@ -1,0 +1,14 @@
+@prefix hds: <urn:safeline:provisional:hds:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+
+<urn:safeline:provisional:model> a owl:Ontology ;
+    owl:versionInfo "0.1" ;
+    rdfs:comment "SafeLine working subset transcribed from the HDS/CDM map. Namespace and definitions await confirmation."@en .
+hds:Incident a owl:Class .
+hds:incidentDomain a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range skos:Concept .
+hds:victimCount a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:integer .
+hds:incidentDomainScheme a skos:ConceptScheme .
+hds:sexualViolence a skos:Concept ; skos:inScheme hds:incidentDomainScheme .
