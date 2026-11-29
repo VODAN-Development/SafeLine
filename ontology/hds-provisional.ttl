@@ -5,7 +5,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 <urn:safeline:provisional:model> a owl:Ontology ;
-    owl:versionInfo "0.2" ;
+    owl:versionInfo "0.3" ;
     rdfs:comment "SafeLine working subset transcribed from the HDS/CDM map. Namespace and definitions await confirmation."@en .
 hds:Incident a owl:Class .
 hds:incidentDomain a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range skos:Concept .
@@ -44,3 +44,10 @@ hds:affiliation a owl:DatatypeProperty ; rdfs:domain hds:Perpetrator ; rdfs:rang
 hds:publicationType a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:string .
 hds:datePublished a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:date .
 hds:url a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:string .
+
+
+# External properties selected by the direct application profile. The earlier
+# provisional aliases remain declared for compatibility with deployed mappings.
+<http://schema.org/description> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .
+<http://www.w3.org/2003/01/geo/wgs84_pos#lat> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .
+<http://www.w3.org/2003/01/geo/wgs84_pos#long> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .

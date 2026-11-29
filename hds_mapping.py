@@ -12,6 +12,29 @@ HDS = Namespace("urn:safeline:provisional:hds:")
 ROLES = ("Incident", "victimCount", "incidentDomain", "sexualViolence")
 
 
+SORD = Namespace("http://fieldlab2.org/ontology/sord#")
+SCHEMA = Namespace("http://schema.org/")
+GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
+
+# The SORD route and legacy direct mapping files use these source vocabulary terms.
+SORD_FIELDS = {
+    role: SORD[role] for role in (
+        "Location", "Victim", "Perpetrator", "Publication",
+        "hasLocation", "hasVictim", "hasPerpetrator", "hasSource",
+        "organisationId", "inputBy", "dateReportReceived", "dateReportRecorded",
+        "incidentDate", "violenceType", "country", "state", "town", "village",
+        "camp", "age", "gender", "numberOfPerpetrators", "affiliation", "publicationType",
+    )
+}
+SORD_FIELDS.update({
+    "Incident": SORD.SexualViolenceIncident, "victimCount": SORD.numberOfVictims,
+    "temporal": SCHEMA.temporal, "description": SCHEMA.description,
+    "url": SCHEMA.url, "datePublished": SCHEMA.datePublished,
+    "lat": GEO.lat, "long": GEO.long,
+})
+REUSED_PROPERTIES = {"description": SCHEMA.description, "lat": GEO.lat, "long": GEO.long}
+
+
 def configured_value(name, default=None):
     value = os.getenv(name)
     if value is None:

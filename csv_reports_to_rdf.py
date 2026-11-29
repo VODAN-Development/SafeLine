@@ -11,15 +11,11 @@ from pathlib import Path
 from owlrl import DeductiveClosure, OWLRL_Semantics
 from owlrl.Namespaces import ERRNS
 from schema import SCHEMA as FORM_FIELDS
-from hds_mapping import HDS, absolute_iri, configured_value, configured_path, load_terms, mapped_graph
+from hds_mapping import GEO, HDS, SCHEMA, SORD, SORD_FIELDS, absolute_iri, configured_value, configured_path, load_terms, mapped_graph
 from hds_model import load_hds_model
-from rdflib import Graph, Namespace, Literal, OWL, RDF, RDFS, XSD, URIRef
+from rdflib import Graph, Literal, OWL, RDF, RDFS, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
-SORD = Namespace("http://fieldlab2.org/ontology/sord#")
-SCHEMA = Namespace("http://schema.org/")
-GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
-
 
 
 def optional_integer(value):
@@ -41,7 +37,7 @@ def optional_choice(row, field):
     return value
 
 
-def add_date(emit, subject, predicate, row, field):
+def add_date(graph, subject, predicate, row, field):
     value = row.get(field)
     if not value:
         return
@@ -51,7 +47,7 @@ def add_date(emit, subject, predicate, row, field):
         parsed = None
     if parsed is None or parsed.isoformat() != value:
         raise ReleaseValidationError(f"{field} must be a valid calendar date in YYYY-MM-DD format.")
-    emit(subject, predicate, Literal(parsed))
+    graph.add((subject, predicate, Literal(parsed)))
 
 
 def build_source_graph(csv_file):
@@ -63,17 +59,11 @@ def read_csv_graph(csv_file, direct=None, terms=None):
     """Emit each CSV value directly with the selected vocabulary."""
     seen = set()
     g = Graph()
-    g.bind("sord", SORD)
+    bindings = direct.bindings if direct else SORD_FIELDS
+    if direct is None:
+        g.bind("sord", SORD)
     g.bind("schema", SCHEMA)
     g.bind("geo", GEO)
-
-    def emit(subject, predicate, value):
-        if direct is not None:
-            if predicate == RDF.type:
-                value = direct.bindings[value]
-            else:
-                predicate = direct.bindings[predicate]
-        g.add((subject, predicate, value))
 
     with open(csv_file, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
@@ -104,49 +94,49 @@ def read_csv_graph(csv_file, direct=None, terms=None):
             category = optional_choice(row, "violence_type")
             count = optional_integer(row.get("num_victims"))
             if count is not None:
-                emit(incident_uri, SORD.numberOfVictims, count)
-            emit(incident_uri, RDF.type, SORD.SexualViolenceIncident)
+                g.add((incident_uri, bindings["victimCount"], count))
+            g.add((incident_uri, RDF.type, bindings["Incident"]))
 
             if row.get("org_id"):
-                emit(incident_uri, SORD.organisationId, Literal(row["org_id"]))
+                g.add((incident_uri, bindings["organisationId"], Literal(row["org_id"])))
             if row.get("input_by"):
-                emit(incident_uri, SORD.inputBy, Literal(row["input_by"]))
-            add_date(emit, incident_uri, SORD.dateReportReceived, row, "date_received")
-            add_date(emit, incident_uri, SORD.dateReportRecorded, row, "date_recorded")
+                g.add((incident_uri, bindings["inputBy"], Literal(row["input_by"])))
+            add_date(g, incident_uri, bindings["dateReportReceived"], row, "date_received")
+            add_date(g, incident_uri, bindings["dateReportRecorded"], row, "date_recorded")
             
-            add_date(emit, incident_uri, SORD.incidentDate, row, "incident_date")
+            add_date(g, incident_uri, bindings["incidentDate"], row, "incident_date")
             
-            # Map time range to schema.org temporal tracking
+            # Map the configured time-of-day category
             time_range = optional_choice(row, "incident_time_range")
             if time_range and time_range != "Unknown":
-                emit(incident_uri, SCHEMA.temporal, Literal(time_range))
+                g.add((incident_uri, bindings["temporal"], Literal(time_range)))
                 
             if direct is not None and category in direct.sexual_violence_categories:
                 g.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
             if category:
-                emit(incident_uri, SORD.violenceType, Literal(category))
+                g.add((incident_uri, bindings["violenceType"], Literal(category)))
             if row.get("short_desc"):
-                emit(incident_uri, SCHEMA.description, Literal(row["short_desc"]))
+                g.add((incident_uri, bindings["description"], Literal(row["short_desc"])))
 
             # -------------------------
             # LOCATION
             # -------------------------
-            emit(incident_uri, SORD.hasLocation, loc_uri)
-            emit(loc_uri, RDF.type, SORD.Location)
+            g.add((incident_uri, bindings["hasLocation"], loc_uri))
+            g.add((loc_uri, RDF.type, bindings["Location"]))
 
             if row.get("country"):
-                emit(loc_uri, SORD.country, Literal(row["country"]))
+                g.add((loc_uri, bindings["country"], Literal(row["country"])))
             if row.get("state"):
-                emit(loc_uri, SORD.state, Literal(row["state"]))
+                g.add((loc_uri, bindings["state"], Literal(row["state"])))
             if row.get("town"):
-                emit(loc_uri, SORD.town, Literal(row["town"]))
+                g.add((loc_uri, bindings["town"], Literal(row["town"])))
             if row.get("village"):
-                emit(loc_uri, SORD.village, Literal(row["village"]))
+                g.add((loc_uri, bindings["village"], Literal(row["village"])))
             if row.get("camp"):
-                emit(loc_uri, SORD.camp, Literal(row["camp"]))
+                g.add((loc_uri, bindings["camp"], Literal(row["camp"])))
                 
             # Standards-Aligned GEO Mapping
-            for field, predicate in (("latitude", GEO.lat), ("longitude", GEO.long)):
+            for field, predicate in (("latitude", bindings["lat"]), ("longitude", bindings["long"])):
                 value = row.get(field)
                 if value in (None, "", "None"):
                     continue
@@ -156,42 +146,42 @@ def read_csv_graph(csv_file, direct=None, terms=None):
                         raise ValueError
                 except ValueError:
                     raise ReleaseValidationError(f"{field.capitalize()} must be a finite number.") from None
-                emit(loc_uri, predicate, Literal(value, datatype=XSD.float))
+                g.add((loc_uri, predicate, Literal(value, datatype=XSD.float)))
 
             # -------------------------
             # VICTIM
             # -------------------------
-            emit(incident_uri, SORD.hasVictim, victim_uri)
-            emit(victim_uri, RDF.type, SORD.Victim)
+            g.add((incident_uri, bindings["hasVictim"], victim_uri))
+            g.add((victim_uri, RDF.type, bindings["Victim"]))
 
             if row.get("victim_age") and row["victim_age"] != "None":
-                emit(victim_uri, SORD.age, optional_integer(row["victim_age"]))
+                g.add((victim_uri, bindings["age"], optional_integer(row["victim_age"])))
             gender = optional_choice(row, "victim_gender")
             if gender:
-                emit(victim_uri, SORD.gender, Literal(gender))
+                g.add((victim_uri, bindings["gender"], Literal(gender)))
 
             # -------------------------
             # PERPETRATOR
             # -------------------------
-            emit(incident_uri, SORD.hasPerpetrator, perp_uri)
-            emit(perp_uri, RDF.type, SORD.Perpetrator)
+            g.add((incident_uri, bindings["hasPerpetrator"], perp_uri))
+            g.add((perp_uri, RDF.type, bindings["Perpetrator"]))
 
             if row.get("num_perpetrators") and row["num_perpetrators"] != "None":
-                emit(perp_uri, SORD.numberOfPerpetrators, optional_integer(row["num_perpetrators"]))
+                g.add((perp_uri, bindings["numberOfPerpetrators"], optional_integer(row["num_perpetrators"])))
             if row.get("perp_affiliation"):
-                emit(perp_uri, SORD.affiliation, Literal(row["perp_affiliation"]))
+                g.add((perp_uri, bindings["affiliation"], Literal(row["perp_affiliation"])))
 
             # -------------------------
             # PUBLICATION
             # -------------------------
-            emit(incident_uri, SORD.hasSource, pub_uri)
-            emit(pub_uri, RDF.type, SORD.Publication)
+            g.add((incident_uri, bindings["hasSource"], pub_uri))
+            g.add((pub_uri, RDF.type, bindings["Publication"]))
 
             if row.get("pub_type"):
-                emit(pub_uri, SORD.publicationType, Literal(row["pub_type"]))
-            add_date(emit, pub_uri, SCHEMA.datePublished, row, "pub_date")
+                g.add((pub_uri, bindings["publicationType"], Literal(row["pub_type"])))
+            add_date(g, pub_uri, bindings["datePublished"], row, "pub_date")
             if row.get("pub_link"):
-                emit(pub_uri, SCHEMA.url, Literal(row["pub_link"]))
+                g.add((pub_uri, bindings["url"], Literal(row["pub_link"])))
 
     return g
 
@@ -263,11 +253,16 @@ def direct_profile(terms):
     categories = raw.get("sexualViolenceCategories")
     if not isinstance(categories, list) or any(value not in FORM_FIELDS["violence_type"]["choices"] for value in categories):
         raise ValueError("Unknown violence category in the direct HDS profile")
-    bindings = {URIRef(key): absolute_iri(value, key) for key, value in raw["fieldTerms"].items()}
-    if SORD.SexualViolenceIncident in bindings or SORD.numberOfVictims in bindings:
-        raise ValueError("Configure the incident and victim-count roles in HDS_TERM_MAPPING")
-    bindings[SORD.SexualViolenceIncident] = terms["Incident"]
-    bindings[SORD.numberOfVictims] = terms["victimCount"]
+    legacy_roles = {str(iri): role for role, iri in SORD_FIELDS.items()}
+    bindings = {}
+    for key, value in raw["fieldTerms"].items():
+        role = legacy_roles.get(key, key)
+        if role in bindings:
+            raise ValueError(f"Duplicate direct mapping for role {role}")
+        bindings[role] = absolute_iri(value, role)
+    if bindings.keys() != SORD_FIELDS.keys() - {"Incident", "victimCount"}:
+        raise ValueError("Direct mapping must cover the static field roles exactly")
+    bindings.update(Incident=terms["Incident"], victimCount=terms["victimCount"])
     if len(set(bindings.values()) | {terms["incidentDomain"], terms["sexualViolence"]}) != len(bindings) + 2:
         raise ValueError("Direct HDS terms must be distinct")
     return DirectProfile(bindings, frozenset(categories))
@@ -307,7 +302,9 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     if not graph:
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
-    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms, direct.bindings if direct else None)
+    # The local shape template also runs standalone on SORD releases.
+    shape_terms = {iri: direct.bindings[role] for role, iri in SORD_FIELDS.items()} if direct else None
+    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms, shape_terms)
     shared_path = configured_path("HDS_SHARED_SHAPES")
     if shared_path:
         shared_shapes = Graph().parse(shared_path, format="turtle")

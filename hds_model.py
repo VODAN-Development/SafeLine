@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from hds_mapping import HDS, configured_path, load_terms
+from hds_mapping import HDS, REUSED_PROPERTIES, configured_path, load_terms
 from dotenv import dotenv_values
 #OWL: Web Ontology Language. Used to define and instantiate Web ontologies. It provides a rich set of constructs for describing classes, properties, and relationships between entities in a knowledge domain.
 #RDF: Resource Description Framework. A standard model for data interchange on the web. It represents information as triples (subject, predicate, object) and is used to describe relationships between resources.
@@ -26,26 +26,31 @@ LOGGER = logging.getLogger(__name__)
 def check_direct_profile(graph, bindings):
     """Check every configured target against the bundled prototype's field contract."""
     expected_model = Graph().parse(DEFAULT_MODEL, format="turtle")
-    # Prototype detail names mirror the static field roles. Deployments may rename any target.
-    targets = {}
-    for source, target in bindings.items():
-        local_name = str(source).rsplit("#", 1)[-1].rsplit("/", 1)[-1]
-        role = {"SexualViolenceIncident": "Incident", "numberOfVictims": "victimCount"}.get(local_name, local_name)
-        targets[HDS[role]] = target
+    targets = {HDS[role]: target for role, target in bindings.items()}
     expected_terms = set()
     for kind in (OWL.Class, OWL.DatatypeProperty, OWL.ObjectProperty):
         expected_terms.update(expected_model.subjects(RDF.type, kind))
     expected_terms.discard(HDS.incidentDomain)
     if set(targets) != expected_terms or len(targets) != len(bindings):
         raise ValueError("Direct HDS mapping must cover the complete static release profile")
-    for prototype, target in targets.items():
+    for role, target in bindings.items():
+        prototype = HDS[role]
         if any(flag.toPython() is True for flag in graph.objects(target, OWL.deprecated)):
             raise ValueError(f"Deprecated direct HDS term: {target}")
-        for predicate in (RDF.type, RDFS.domain, RDFS.range):
-            expected = {targets.get(obj, obj) for obj in expected_model.objects(prototype, predicate)}
+        reused = REUSED_PROPERTIES.get(role) == target
+        kinds = set(graph.objects(target, RDF.type))
+        if reused:
+            valid_kind = bool(kinds & {RDF.Property, OWL.DatatypeProperty})
+            valid_kind &= kinds.isdisjoint({OWL.ObjectProperty, OWL.Class})
+        else:
+            valid_kind = set(expected_model.objects(prototype, RDF.type)) <= kinds
+        if not valid_kind:
+            raise ValueError(f"Incompatible direct HDS declaration for {target}")
+        for predicate in (RDFS.domain, RDFS.range):
             actual = set(graph.objects(target, predicate))
-            if predicate == RDF.type and expected <= actual:
+            if reused and not actual:
                 continue
+            expected = {targets.get(obj, obj) for obj in expected_model.objects(prototype, predicate)}
             if expected != actual:
                 raise ValueError(f"Incompatible direct HDS declaration for {target}")
 

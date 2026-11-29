@@ -10,7 +10,7 @@ from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef, XSD
 
 import app as web
 from csv_reports_to_rdf import BASE, HDS, validated_graph
-from hds_mapping import ROOT, incident_counts_query
+from hds_mapping import GEO, SCHEMA as SCHEMA_ORG, SORD_FIELDS, ROOT, incident_counts_query
 from schema import SCHEMA
 
 
@@ -48,7 +48,7 @@ class DirectHDSTest(unittest.TestCase):
         self.assertIn((incident, HDS.incidentDomain, HDS.sexualViolence), graph)
         groups = [
             (incident, {"organisationId": "test-org_id", "inputBy": "test-input_by", "victimCount": 2,
-                        "temporal": "Night", "violenceType": "Sexual Assault", "description": "test-short_desc"}),
+                        "temporal": "Night", "violenceType": "Sexual Assault"}),
         ]
         for link, kind, fields in [
             ("hasVictim", "Victim", {"age": 35, "gender": "Unknown"}),
@@ -64,9 +64,13 @@ class DirectHDSTest(unittest.TestCase):
                 self.assertIn((entity, HDS[predicate], Literal(value)), graph)
         for predicate in ("dateReportReceived", "dateReportRecorded", "incidentDate", "datePublished"):
             self.assertIn((None, HDS[predicate], Literal("2024-02-29", datatype=XSD.date)), graph)
-        for predicate, value in [(HDS.lat, "23"), (HDS.long, "12")]:
-            self.assertIn((None, predicate, Literal(value, datatype=XSD.float)), graph)
+        self.assertIn((incident, SCHEMA_ORG.description, Literal("test-short_desc")), graph)
+        location, = graph.objects(incident, HDS.hasLocation)
+        for predicate, value in [(GEO.lat, "23"), (GEO.long, "12")]:
+            self.assertIn((location, predicate, Literal(value, datatype=XSD.float)), graph)
         for _, predicate, obj in graph:
+            if predicate in (GEO.lat, GEO.long, SCHEMA_ORG.description):
+                continue
             self.assertTrue(predicate == RDF.type or str(predicate).startswith(str(HDS)))
             if predicate == RDF.type:
                 self.assertTrue(str(obj).startswith(str(HDS)))
@@ -94,12 +98,59 @@ class DirectHDSTest(unittest.TestCase):
                                  [(URIRef("urn:test:direct"), Literal(1), Literal(expected))])
             self.assertEqual(post.call_count, 3)
 
+    def test_legacy_mapping_preserves_deployed_predicates(self):
+        self.write()
+        mapping = json.loads((ROOT / "config/direct-hds.json").read_text())
+        legacy = {str(SORD_FIELDS[role]): str(HDS[role]) for role in mapping["fieldTerms"]}
+        mapping["fieldTerms"] = legacy
+        path = self.csv.with_suffix(".json")
+        path.write_text(json.dumps(mapping))
+        with patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(path)):
+            graph = validated_graph(self.csv)
+            self.assertIn((None, HDS.description, Literal("test-short_desc")), graph)
+            self.assertIn((None, HDS.lat, Literal("23", datatype=XSD.float)), graph)
+            self.assertNotIn((None, GEO.lat, None), graph)
+            legacy["age"] = "urn:duplicate"
+            path.write_text(json.dumps(mapping))
+            with self.assertRaisesRegex(ValueError, "Duplicate"):
+                validated_graph(self.csv)
+
+    def test_both_modes_share_predicates_shapes_and_reporting(self):
+        self.write()
+        shapes = self.csv.with_suffix(".ttl")
+        shapes.write_text("""
+            @prefix sh: <http://www.w3.org/ns/shacl#> .
+            <urn:shape> a sh:PropertyShape ; sh:targetSubjectsOf <http://schema.org/description> ;
+                sh:path <http://schema.org/description> ; sh:maxLength 3 .
+        """)
+        for mode in ("direct-hds", "sord-cdm"):
+            with self.subTest(mode=mode), patch.dict(os.environ, SAFELINE_RELEASE_MODE=mode):
+                release = validated_graph(self.csv)
+                store = Dataset()
+                target = URIRef("urn:test:paired")
+                named = store.graph(target)
+                named += release
+                self.assertEqual(list(store.query(incident_counts_query())), [(target, Literal(1), Literal(2))])
+                with patch.dict(os.environ, HDS_SHARED_SHAPES=str(shapes)):
+                    with self.assertRaisesRegex(ValueError, "shared HDS"):
+                        validated_graph(self.csv)
+
+    def test_incompatible_external_property_is_rejected(self):
+        self.write()
+        path = self.csv.with_suffix(".ttl")
+        model = Graph().parse(ROOT / "ontology/hds-provisional.ttl")
+        model.set((GEO.lat, RDFS.range, XSD.date))
+        model.serialize(path, format="turtle")
+        with patch.dict(os.environ, HDS_MODEL_SOURCE=str(path)):
+            with self.assertRaisesRegex(ValueError, "Incompatible direct HDS"):
+                validated_graph(self.csv)
+
     def test_direct_mapping_and_model_must_agree(self):
         self.write()
         path = self.csv.with_suffix(".ttl")
         mapping = self.csv.with_suffix(".json")
         targets = json.loads((ROOT / "config/direct-hds.json").read_text())
-        age_key = "http://fieldlab2.org/ontology/sord#age"
+        age_key = "age"
         targets["fieldTerms"][age_key] = "urn:example:ageInYears"
         mapping.write_text(json.dumps(targets))
         model = (ROOT / "ontology/hds-provisional.ttl").read_text().replace("hds:age ", "<urn:example:ageInYears> ")
