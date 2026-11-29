@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from pathlib import Path
 
-from hds_model import DEFAULT_MODEL, HDS, load_hds_model
+from hds_model import HDS, load_hds_model
 from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
@@ -25,7 +25,7 @@ def optional_integer(value):
     return Literal(int(number), datatype=XSD.integer)
 
 
-def build_graph(csv_file, model_source=DEFAULT_MODEL):
+def build_graph(csv_file, model_source=None):
     load_hds_model(model_source)
     seen = set()
     g = Graph()
@@ -159,7 +159,7 @@ class ReleaseValidationError(ValueError):
     """A release rejection with a message safe to return to the reviewer."""
 
 
-def validated_graph(csv_file, model_source=DEFAULT_MODEL, *, for_allegrograph=False):
+def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     from pyshacl import validate
 
     graph = build_graph(csv_file, model_source)
@@ -185,5 +185,5 @@ def validated_graph(csv_file, model_source=DEFAULT_MODEL, *, for_allegrograph=Fa
     return graph
 
 
-def convert(csv_file, output_file, model_source=DEFAULT_MODEL):
+def convert(csv_file, output_file, model_source=None):
     validated_graph(csv_file, model_source).serialize(destination=output_file, format="turtle")

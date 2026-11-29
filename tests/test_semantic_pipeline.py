@@ -18,6 +18,9 @@ TARGET = URIRef("urn:safeline:test:release:v1")
 
 class PipelineTest(unittest.TestCase):
     def setUp(self):
+        config = patch.dict(os.environ, HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="")
+        config.start()
+        self.addCleanup(config.stop)
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.csv = Path(directory.name) / "test.csv"

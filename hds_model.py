@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+from dotenv import dotenv_values
 #OWL: Web Ontology Language. Used to define and instantiate Web ontologies. It provides a rich set of constructs for describing classes, properties, and relationships between entities in a knowledge domain.
 #RDF: Resource Description Framework. A standard model for data interchange on the web. It represents information as triples (subject, predicate, object) and is used to describe relationships between resources.
 #RDFS: RDF Schema. A semantic extension of RDF that provides mechanisms for describing groups of related resources and the relationships between them. It allows for the definition of classes, properties, and hierarchies.
@@ -16,7 +17,8 @@ from urllib.request import urlopen
 #XSD: XML Schema Definition. A language used to define the structure and data types of XML documents. It provides a way to specify the expected format and constraints for XML elements and attributes. 
 from rdflib import Graph, Namespace, OWL, RDF, RDFS, SKOS, XSD
 
-DEFAULT_MODEL = Path(__file__).resolve().parent / "ontology" / "hds-provisional.ttl"
+PROJECT_ROOT = Path(__file__).resolve().parent
+DEFAULT_MODEL = PROJECT_ROOT / "ontology" / "hds-provisional.ttl"
 HDS = Namespace("urn:safeline:provisional:hds:")
 LOGGER = logging.getLogger(__name__)
 
@@ -36,15 +38,29 @@ def check_profile(graph):
     return graph
 
 
-def load_hds_model(source=DEFAULT_MODEL):
-    """Check a local file or try the remote revision before using its cached model."""
+def model_setting(name):
+    value = os.getenv(name)
+    if value is None:
+        value = dotenv_values(PROJECT_ROOT / ".env").get(name)
+    return value or str(DEFAULT_MODEL)
+
+
+def local_model(path):
+    return check_profile(Graph().parse(location=Path(path).resolve().as_uri(), format="turtle"))
+
+
+def load_hds_model(source=None):
+    """Prefer the configured source, then its cache; allow an offline cold start."""
+    if source is None:
+        configured = model_setting("HDS_MODEL_SOURCE")
+        source = configured if "://" in configured else PROJECT_ROOT / configured
     location = str(source)
     if not location.lower().startswith("https://"):
         if "://" in location:
             raise ValueError(f"Unsupported model URL scheme: {urlsplit(location).scheme}")
-        return check_profile(Graph().parse(location=Path(source).resolve().as_uri(), format="turtle"))
+        return local_model(source)
 
-    directory = Path(os.getenv("HDS_MODEL_CACHE_DIR") or DEFAULT_MODEL.parents[1] / "instance" / "hds-models")
+    directory = Path(os.getenv("HDS_MODEL_CACHE_DIR") or PROJECT_ROOT / "instance" / "hds-models")
     cache = directory / (hashlib.sha256(location.encode()).hexdigest() + ".nt")
     try:
         with urlopen(location, timeout=10) as response:
@@ -56,10 +72,16 @@ def load_hds_model(source=DEFAULT_MODEL):
                 raise ValueError("Invalid HDS Turtle document") from exc
         check_profile(graph)
     except (OSError, HTTPException, ValueError) as exc:
-        if not cache.is_file():
+        if cache.is_file():
+            LOGGER.warning("HDS update rejected (%s); using the last compatible model.", type(exc).__name__)
+            return check_profile(Graph().parse(cache, format="nt"))
+        if isinstance(exc, ValueError):
             raise
-        LOGGER.warning("HDS update rejected (%s); using the last compatible model.", type(exc).__name__)
-        return check_profile(Graph().parse(cache, format="nt"))
+        fallback = model_setting("HDS_MODEL_FALLBACK")
+        if "://" in fallback:
+            raise ValueError("HDS_MODEL_FALLBACK must be a local Turtle file") from exc
+        LOGGER.warning("HDS source unavailable and cache empty; checking the local fallback.")
+        return local_model(PROJECT_ROOT / fallback)
 
     # N-Triples preserves resolved IRIs when the remote document uses relative terms.
     directory.mkdir(parents=True, exist_ok=True)
