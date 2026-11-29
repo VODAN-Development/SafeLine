@@ -42,7 +42,7 @@ class MappingTest(unittest.TestCase):
                 rdfs:domain <urn:example:events:Report> ; rdfs:range skos:Concept .
         """)
         settings = patch.dict(os.environ, HDS_MODEL_SOURCE=str(self.model),
-                              HDS_TERM_MAPPING=str(self.mapping), HDS_SHARED_SHAPES="",
+                              HDS_TERM_MAPPING=str(self.mapping), SAFELINE_RELEASE_MODE="sord-cdm", HDS_SHARED_SHAPES="",
                               SAFELINE_RELEASE_CSV=str(self.csv), AG_RELEASE_GRAPH="urn:test:release")
         settings.start()
         self.addCleanup(settings.stop)

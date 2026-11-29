@@ -5,10 +5,42 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 <urn:safeline:provisional:model> a owl:Ontology ;
-    owl:versionInfo "0.1" ;
+    owl:versionInfo "0.2" ;
     rdfs:comment "SafeLine working subset transcribed from the HDS/CDM map. Namespace and definitions await confirmation."@en .
 hds:Incident a owl:Class .
 hds:incidentDomain a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range skos:Concept .
 hds:victimCount a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:integer .
 hds:incidentDomainScheme a skos:ConceptScheme .
 hds:sexualViolence a skos:Concept ; skos:inScheme hds:incidentDomainScheme .
+
+# Provisional domain terms for the direct CSV-to-HDS evaluation.
+hds:Location a owl:Class .
+hds:Victim a owl:Class .
+hds:Perpetrator a owl:Class .
+hds:Publication a owl:Class .
+hds:hasLocation a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range hds:Location .
+hds:hasVictim a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range hds:Victim .
+hds:hasPerpetrator a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range hds:Perpetrator .
+hds:hasSource a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range hds:Publication .
+hds:organisationId a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
+hds:inputBy a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
+hds:dateReportReceived a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:date .
+hds:dateReportRecorded a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:date .
+hds:incidentDate a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:date .
+hds:violenceType a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
+hds:temporal a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
+hds:description a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
+hds:country a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
+hds:state a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
+hds:town a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
+hds:village a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
+hds:camp a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
+hds:lat a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:float .
+hds:long a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:float .
+hds:age a owl:DatatypeProperty ; rdfs:domain hds:Victim ; rdfs:range xsd:integer .
+hds:gender a owl:DatatypeProperty ; rdfs:domain hds:Victim ; rdfs:range xsd:string .
+hds:numberOfPerpetrators a owl:DatatypeProperty ; rdfs:domain hds:Perpetrator ; rdfs:range xsd:integer .
+hds:affiliation a owl:DatatypeProperty ; rdfs:domain hds:Perpetrator ; rdfs:range xsd:string .
+hds:publicationType a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:string .
+hds:datePublished a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:date .
+hds:url a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:string .

@@ -1,4 +1,6 @@
 import csv
+import json
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
@@ -6,7 +8,7 @@ from pathlib import Path
 
 from owlrl import DeductiveClosure, OWLRL_Semantics
 from schema import SCHEMA as FORM_FIELDS
-from hds_mapping import HDS, configured_path, load_terms, mapped_graph
+from hds_mapping import HDS, absolute_iri, configured_value, configured_path, load_terms, mapped_graph
 from hds_model import load_hds_model
 from rdflib import Graph, Namespace, Literal, OWL, RDF, RDFS, XSD, URIRef
 
@@ -36,7 +38,7 @@ def optional_choice(row, field):
     return value
 
 
-def add_date(graph, subject, predicate, row, field):
+def add_date(emit, subject, predicate, row, field):
     value = row.get(field)
     if not value:
         return
@@ -46,16 +48,29 @@ def add_date(graph, subject, predicate, row, field):
         parsed = None
     if parsed is None or parsed.isoformat() != value:
         raise ReleaseValidationError(f"{field} must be a valid calendar date in YYYY-MM-DD format.")
-    graph.add((subject, predicate, Literal(parsed)))
+    emit(subject, predicate, Literal(parsed))
 
 
 def build_source_graph(csv_file):
-    """Read the SafeLine source representation before applying CDM alignments."""
+    """Build SORD RDF for alignment-based publication."""
+    return read_csv_graph(csv_file)
+
+
+def read_csv_graph(csv_file, direct=None, terms=None):
+    """Emit each CSV value directly with the selected vocabulary."""
     seen = set()
     g = Graph()
     g.bind("sord", SORD)
     g.bind("schema", SCHEMA)
     g.bind("geo", GEO)
+
+    def emit(subject, predicate, value):
+        if direct is not None:
+            if predicate == RDF.type:
+                value = direct.bindings[value]
+            else:
+                predicate = direct.bindings[predicate]
+        g.add((subject, predicate, value))
 
     with open(csv_file, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
@@ -86,85 +101,87 @@ def build_source_graph(csv_file):
             category = optional_choice(row, "violence_type")
             count = optional_integer(row.get("num_victims"))
             if count is not None:
-                g.add((incident_uri, SORD.numberOfVictims, count))
-            g.add((incident_uri, RDF.type, SORD.SexualViolenceIncident))
+                emit(incident_uri, SORD.numberOfVictims, count)
+            emit(incident_uri, RDF.type, SORD.SexualViolenceIncident)
 
             if row.get("org_id"):
-                g.add((incident_uri, SORD.organisationId, Literal(row["org_id"])))
+                emit(incident_uri, SORD.organisationId, Literal(row["org_id"]))
             if row.get("input_by"):
-                g.add((incident_uri, SORD.inputBy, Literal(row["input_by"])))
-            add_date(g, incident_uri, SORD.dateReportReceived, row, "date_received")
-            add_date(g, incident_uri, SORD.dateReportRecorded, row, "date_recorded")
+                emit(incident_uri, SORD.inputBy, Literal(row["input_by"]))
+            add_date(emit, incident_uri, SORD.dateReportReceived, row, "date_received")
+            add_date(emit, incident_uri, SORD.dateReportRecorded, row, "date_recorded")
             
-            add_date(g, incident_uri, SORD.incidentDate, row, "incident_date")
+            add_date(emit, incident_uri, SORD.incidentDate, row, "incident_date")
             
             # Map time range to schema.org temporal tracking
             time_range = optional_choice(row, "incident_time_range")
             if time_range and time_range != "Unknown":
-                g.add((incident_uri, SCHEMA.temporal, Literal(time_range)))
+                emit(incident_uri, SCHEMA.temporal, Literal(time_range))
                 
+            if direct is not None and category in direct.sexual_violence_categories:
+                g.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
             if category:
-                g.add((incident_uri, SORD.violenceType, Literal(category)))
+                emit(incident_uri, SORD.violenceType, Literal(category))
             if row.get("short_desc"):
-                g.add((incident_uri, SCHEMA.description, Literal(row["short_desc"])))
+                emit(incident_uri, SCHEMA.description, Literal(row["short_desc"]))
 
             # -------------------------
             # LOCATION
             # -------------------------
-            g.add((incident_uri, SORD.hasLocation, loc_uri))
-            g.add((loc_uri, RDF.type, SORD.Location))
+            emit(incident_uri, SORD.hasLocation, loc_uri)
+            emit(loc_uri, RDF.type, SORD.Location)
 
             if row.get("country"):
-                g.add((loc_uri, SORD.country, Literal(row["country"])))
+                emit(loc_uri, SORD.country, Literal(row["country"]))
             if row.get("state"):
-                g.add((loc_uri, SORD.state, Literal(row["state"])))
+                emit(loc_uri, SORD.state, Literal(row["state"]))
             if row.get("town"):
-                g.add((loc_uri, SORD.town, Literal(row["town"])))
+                emit(loc_uri, SORD.town, Literal(row["town"]))
             if row.get("village"):
-                g.add((loc_uri, SORD.village, Literal(row["village"])))
+                emit(loc_uri, SORD.village, Literal(row["village"]))
             if row.get("camp"):
-                g.add((loc_uri, SORD.camp, Literal(row["camp"])))
+                emit(loc_uri, SORD.camp, Literal(row["camp"]))
                 
             # Standards-Aligned GEO Mapping
             if row.get("latitude") and row["latitude"] != "None":
-                g.add((loc_uri, GEO.lat, Literal(row["latitude"], datatype=XSD.float)))
+                emit(loc_uri, GEO.lat, Literal(row["latitude"], datatype=XSD.float))
             if row.get("longitude") and row["longitude"] != "None":
-                g.add((loc_uri, GEO.long, Literal(row["longitude"], datatype=XSD.float)))
+                emit(loc_uri, GEO.long, Literal(row["longitude"], datatype=XSD.float))
 
             # -------------------------
             # VICTIM
             # -------------------------
-            g.add((incident_uri, SORD.hasVictim, victim_uri))
-            g.add((victim_uri, RDF.type, SORD.Victim))
+            emit(incident_uri, SORD.hasVictim, victim_uri)
+            emit(victim_uri, RDF.type, SORD.Victim)
 
             if row.get("victim_age") and row["victim_age"] != "None":
-                g.add((victim_uri, SORD.age, optional_integer(row["victim_age"])))
+                emit(victim_uri, SORD.age, optional_integer(row["victim_age"]))
             gender = optional_choice(row, "victim_gender")
             if gender:
-                g.add((victim_uri, SORD.gender, Literal(gender)))
+                emit(victim_uri, SORD.gender, Literal(gender))
 
             # -------------------------
             # PERPETRATOR
             # -------------------------
-            g.add((incident_uri, SORD.hasPerpetrator, perp_uri))
-            g.add((perp_uri, RDF.type, SORD.Perpetrator))
+            emit(incident_uri, SORD.hasPerpetrator, perp_uri)
+            emit(perp_uri, RDF.type, SORD.Perpetrator)
 
             if row.get("num_perpetrators") and row["num_perpetrators"] != "None":
-                g.add((perp_uri, SORD.numberOfPerpetrators, optional_integer(row["num_perpetrators"])))
+                emit(perp_uri, SORD.numberOfPerpetrators, optional_integer(row["num_perpetrators"]))
             if row.get("perp_affiliation"):
-                g.add((perp_uri, SORD.affiliation, Literal(row["perp_affiliation"])))
+                emit(perp_uri, SORD.affiliation, Literal(row["perp_affiliation"]))
 
             # -------------------------
             # PUBLICATION
             # -------------------------
-            g.add((incident_uri, SORD.hasSource, pub_uri))
-            g.add((pub_uri, RDF.type, SORD.Publication))
+            emit(incident_uri, SORD.hasSource, pub_uri)
+            emit(pub_uri, RDF.type, SORD.Publication)
 
             if row.get("pub_type"):
-                g.add((pub_uri, SORD.publicationType, Literal(row["pub_type"])))
-            add_date(g, pub_uri, SCHEMA.datePublished, row, "pub_date")
+                emit(pub_uri, SORD.publicationType, Literal(row["pub_type"]))
+            add_date(emit, pub_uri, SCHEMA.datePublished, row, "pub_date")
             if row.get("pub_link"):
-                g.add((pub_uri, SCHEMA.url, Literal(row["pub_link"])))
+                emit(pub_uri, SCHEMA.url, Literal(row["pub_link"]))
 
     return g
 
@@ -195,13 +212,47 @@ def materialize_cdm(source, alignment, terms, model):
     return cdm
 
 
+@dataclass(frozen=True)
+class DirectProfile:
+    bindings: dict
+    sexual_violence_categories: frozenset
+
+
+def direct_profile(terms):
+    mode = configured_value("SAFELINE_RELEASE_MODE", "sord-cdm")
+    if mode == "sord-cdm":
+        return None
+    if mode != "direct-hds":
+        raise ValueError("Unknown SAFELINE_RELEASE_MODE")
+    path = configured_path("SAFELINE_DIRECT_MAPPING", "config/direct-hds.json")
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not isinstance(raw.get("fieldTerms"), dict):
+        raise ValueError("Expected a direct HDS fieldTerms mapping")
+    categories = raw.get("sexualViolenceCategories")
+    if not isinstance(categories, list) or any(value not in FORM_FIELDS["violence_type"]["choices"] for value in categories):
+        raise ValueError("Unknown violence category in the direct HDS profile")
+    bindings = {URIRef(key): absolute_iri(value, key) for key, value in raw["fieldTerms"].items()}
+    if SORD.SexualViolenceIncident in bindings or SORD.numberOfVictims in bindings:
+        raise ValueError("Configure the incident and victim-count roles in HDS_TERM_MAPPING")
+    bindings[SORD.SexualViolenceIncident] = terms["Incident"]
+    bindings[SORD.numberOfVictims] = terms["victimCount"]
+    if len(set(bindings.values()) | {terms["incidentDomain"], terms["sexualViolence"]}) != len(bindings) + 2:
+        raise ValueError("Direct HDS terms must be distinct")
+    return DirectProfile(bindings, frozenset(categories))
+
+
 def build_graph(csv_file, model_source=None, *, terms=None):
     if terms is None:
         terms = load_terms()
-    model = load_hds_model(model_source, terms=terms)
-    source = build_source_graph(csv_file)
-    alignment = mapped_graph(ALIGNMENT_FILE, terms)
-    source += materialize_cdm(source, alignment, terms, model)
+    return build_release(csv_file, model_source, terms, direct_profile(terms))
+
+
+def build_release(csv_file, model_source, terms, direct):
+    model = load_hds_model(model_source, terms=terms, direct=direct.bindings if direct else None)
+    source = read_csv_graph(csv_file, direct, terms)
+    if direct is None:
+        alignment = mapped_graph(ALIGNMENT_FILE, terms)
+        source += materialize_cdm(source, alignment, terms, model)
     for prefix, namespace in model.namespaces():
         source.bind(prefix, namespace)
     return source
@@ -219,11 +270,12 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     from pyshacl import validate
 
     terms = load_terms()
-    graph = build_graph(csv_file, model_source, terms=terms)
+    direct = direct_profile(terms)
+    graph = build_release(csv_file, model_source, terms, direct)
     if not graph:
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
-    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms)
+    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms, direct.bindings if direct else None)
     shared_path = configured_path("HDS_SHARED_SHAPES")
     if shared_path:
         shared_shapes = Graph().parse(shared_path, format="turtle")

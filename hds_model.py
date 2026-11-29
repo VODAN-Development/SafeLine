@@ -16,14 +16,41 @@ from dotenv import dotenv_values
 #RDFS: RDF Schema. A semantic extension of RDF that provides mechanisms for describing groups of related resources and the relationships between them. It allows for the definition of classes, properties, and hierarchies.
 #SKOS: Simple Knowledge Organization System. A W3C standard for representing knowledge organization systems such as thesauri, classification schemes, and taxonomies. It provides a way to represent concepts, labels, and relationships between concepts in a structured manner.
 #XSD: XML Schema Definition. A language used to define the structure and data types of XML documents. It provides a way to specify the expected format and constraints for XML elements and attributes. 
-from rdflib import Graph, OWL, RDF, RDFS, SKOS, XSD
+from rdflib import Graph, URIRef, OWL, RDF, RDFS, SKOS, XSD
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = PROJECT_ROOT / "ontology" / "hds-provisional.ttl"
 LOGGER = logging.getLogger(__name__)
 
 
-def check_profile(graph, terms=None):
+def check_direct_profile(graph, bindings):
+    """Check every configured target against the bundled prototype's field contract."""
+    expected_model = Graph().parse(DEFAULT_MODEL, format="turtle")
+    # Prototype detail names mirror the static field roles. Deployments may rename any target.
+    targets = {}
+    for source, target in bindings.items():
+        local_name = str(source).rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+        role = {"SexualViolenceIncident": "Incident", "numberOfVictims": "victimCount"}.get(local_name, local_name)
+        targets[HDS[role]] = target
+    expected_terms = set()
+    for kind in (OWL.Class, OWL.DatatypeProperty, OWL.ObjectProperty):
+        expected_terms.update(expected_model.subjects(RDF.type, kind))
+    expected_terms.discard(HDS.incidentDomain)
+    if set(targets) != expected_terms or len(targets) != len(bindings):
+        raise ValueError("Direct HDS mapping must cover the complete static release profile")
+    for prototype, target in targets.items():
+        if any(flag.toPython() is True for flag in graph.objects(target, OWL.deprecated)):
+            raise ValueError(f"Deprecated direct HDS term: {target}")
+        for predicate in (RDF.type, RDFS.domain, RDFS.range):
+            expected = {targets.get(obj, obj) for obj in expected_model.objects(prototype, predicate)}
+            actual = set(graph.objects(target, predicate))
+            if predicate == RDF.type and expected <= actual:
+                continue
+            if expected != actual:
+                raise ValueError(f"Incompatible direct HDS declaration for {target}")
+
+
+def check_profile(graph, terms=None, direct=None):
     """Check the vocabulary declarations used by the converter and local shapes."""
     if terms is None:
         terms = load_terms()
@@ -37,6 +64,8 @@ def check_profile(graph, terms=None):
         for predicate, expected in ((RDFS.domain, terms["Incident"]), (RDFS.range, expected_range)):
             if set(graph.objects(term, predicate)) != {expected}:
                 raise ValueError(f"Incompatible {predicate} for {term}")
+    if direct is not None:
+        check_direct_profile(graph, direct)
     return graph
 
 
@@ -47,11 +76,11 @@ def model_setting(name):
     return value or str(DEFAULT_MODEL)
 
 
-def local_model(path, terms):
-    return check_profile(Graph().parse(location=Path(path).resolve().as_uri(), format="turtle"), terms)
+def local_model(path, terms, direct=None):
+    return check_profile(Graph().parse(location=Path(path).resolve().as_uri(), format="turtle"), terms, direct)
 
 
-def load_hds_model(source=None, *, terms=None):
+def load_hds_model(source=None, *, terms=None, direct=None):
     """Prefer the configured source, then its cache; allow an offline cold start."""
     if terms is None:
         terms = load_terms()
@@ -62,7 +91,7 @@ def load_hds_model(source=None, *, terms=None):
     if not location.lower().startswith("https://"):
         if "://" in location:
             raise ValueError(f"Unsupported model URL scheme: {urlsplit(location).scheme}")
-        return local_model(source, terms)
+        return local_model(source, terms, direct)
 
     directory = Path(os.getenv("HDS_MODEL_CACHE_DIR") or PROJECT_ROOT / "instance" / "hds-models")
     cache = directory / (hashlib.sha256(location.encode()).hexdigest() + ".nt")
@@ -74,18 +103,18 @@ def load_hds_model(source=None, *, terms=None):
             except Exception as exc:
                 # RDFLib can raise different parser exceptions for malformed Turtle.
                 raise ValueError("Invalid HDS Turtle document") from exc
-        check_profile(graph, terms)
+        check_profile(graph, terms, direct)
     except (OSError, HTTPException, ValueError) as exc:
         if cache.is_file():
             LOGGER.warning("HDS update rejected (%s); using the last compatible model.", type(exc).__name__)
-            return check_profile(Graph().parse(cache, format="nt"), terms)
+            return check_profile(Graph().parse(cache, format="nt"), terms, direct)
         if isinstance(exc, ValueError):
             raise
         fallback = model_setting("HDS_MODEL_FALLBACK")
         if "://" in fallback:
             raise ValueError("HDS_MODEL_FALLBACK must be a local Turtle file") from exc
         LOGGER.warning("HDS source unavailable and cache empty; checking the local fallback.")
-        return local_model(PROJECT_ROOT / fallback, terms)
+        return local_model(PROJECT_ROOT / fallback, terms, direct)
 
     # N-Triples preserves resolved IRIs when the remote document uses relative terms.
     directory.mkdir(parents=True, exist_ok=True)

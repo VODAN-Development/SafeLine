@@ -12,12 +12,22 @@ HDS = Namespace("urn:safeline:provisional:hds:")
 ROLES = ("Incident", "victimCount", "incidentDomain", "sexualViolence")
 
 
-def configured_path(name, default=None):
+def configured_value(name, default=None):
     value = os.getenv(name)
     if value is None:
         value = dotenv_values(ROOT / ".env").get(name)
-    path = value or default
+    return value or default
+
+
+def configured_path(name, default=None):
+    path = configured_value(name, default)
     return ROOT / path if path else None
+
+
+def absolute_iri(iri, role):
+    if not isinstance(iri, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|^\x60\\\x00-\x1f]+', iri):
+        raise ValueError(f"Expected an absolute RDF IRI for {role}")
+    return URIRef(iri)
 
 
 def load_terms():
@@ -28,18 +38,18 @@ def load_terms():
         raise ValueError("HDS mapping must define exactly: " + ", ".join(ROLES))
     terms = {}
     for role, iri in values.items():
-        if not isinstance(iri, str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9+.-]*:[^\s<>"{}|^\x60\\\x00-\x1f]+', iri):
-            raise ValueError(f"Expected an absolute RDF IRI for {role}")
-        terms[role] = URIRef(iri)
+        terms[role] = absolute_iri(iri, role)
     if len(set(terms.values())) != len(terms):
         raise ValueError("HDS roles must have distinct IRIs")
     return terms
 
 
-def mapped_graph(path, terms):
+def mapped_graph(path, terms, extra=None):
     """Resolve role IRIs in an application-owned RDF profile or alignment."""
     graph = Graph().parse(path, format="turtle")
     substitutions = {HDS[role]: target for role, target in terms.items() if HDS[role] != target}
+    if extra:
+        substitutions.update(extra)
     if not substitutions:
         return graph
     result = Graph()

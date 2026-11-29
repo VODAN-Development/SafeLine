@@ -18,7 +18,7 @@ TARGET = URIRef("urn:safeline:test:release:v1")
 
 class PipelineTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict(os.environ, HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES="")
+        config = patch.dict(os.environ, HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_RELEASE_MODE="sord-cdm", HDS_SHARED_SHAPES="")
         config.start()
         self.addCleanup(config.stop)
         directory = TemporaryDirectory()
