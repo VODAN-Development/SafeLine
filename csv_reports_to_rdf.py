@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from pathlib import Path
 
+from schema import SCHEMA as FORM_FIELDS
 from hds_model import HDS, load_hds_model
 from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
 
@@ -24,6 +25,13 @@ def optional_integer(value):
     if not number.is_finite() or number != number.to_integral_value() or number < 0:
         raise ValueError("Expected a nonnegative whole number")
     return Literal(int(number), datatype=XSD.integer)
+
+
+def optional_choice(row, field):
+    value = (row.get(field) or "").strip()
+    if value and value not in FORM_FIELDS[field]["choices"]:
+        raise ReleaseValidationError(f"{field} must be one of the configured SafeLine choices.")
+    return value
 
 
 def add_date(graph, subject, predicate, row, field):
@@ -75,7 +83,8 @@ def build_graph(csv_file, model_source=None):
             # INCIDENT
             # -------------------------
             g.add((incident_uri, RDF.type, HDS.Incident))
-            if row.get("violence_type") in ("Rape", "Sexual Assault"):
+            category = optional_choice(row, "violence_type")
+            if category in ("Rape", "Sexual Assault"):
                 g.add((incident_uri, HDS.incidentDomain, HDS.sexualViolence))
             count = optional_integer(row.get("num_victims"))
             if count is not None:
@@ -93,11 +102,12 @@ def build_graph(csv_file, model_source=None):
             add_date(g, incident_uri, SORD.incidentDate, row, "incident_date")
             
             # Map time range to schema.org temporal tracking
-            if row.get("incident_time_range") and row["incident_time_range"] != "Unknown":
-                g.add((incident_uri, SCHEMA.temporal, Literal(row["incident_time_range"])))
+            time_range = optional_choice(row, "incident_time_range")
+            if time_range and time_range != "Unknown":
+                g.add((incident_uri, SCHEMA.temporal, Literal(time_range)))
                 
-            if row.get("violence_type"):
-                g.add((incident_uri, SORD.violenceType, Literal(row["violence_type"])))
+            if category:
+                g.add((incident_uri, SORD.violenceType, Literal(category)))
             if row.get("short_desc"):
                 g.add((incident_uri, SCHEMA.description, Literal(row["short_desc"])))
 
@@ -132,8 +142,9 @@ def build_graph(csv_file, model_source=None):
 
             if row.get("victim_age") and row["victim_age"] != "None":
                 g.add((victim_uri, SORD.age, optional_integer(row["victim_age"])))
-            if row.get("victim_gender"):
-                g.add((victim_uri, SORD.gender, Literal(row["victim_gender"])))
+            gender = optional_choice(row, "victim_gender")
+            if gender:
+                g.add((victim_uri, SORD.gender, Literal(gender)))
 
             # -------------------------
             # PERPETRATOR

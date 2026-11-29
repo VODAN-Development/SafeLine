@@ -46,7 +46,7 @@ class PipelineTest(unittest.TestCase):
         with self.csv.open("w", encoding="utf-8", newline="") as output:
             writer = csv.DictWriter(output, fieldnames=fields)
             writer.writeheader()
-            values = {name: "synthetic" for name in fields}
+            values = {name: rules.get("choices", ["synthetic"])[0] for name, rules in fields.items()}
             for name in ("incident_date", "date_received", "date_recorded", "pub_date"):
                 values[name] = "2026-01-02"
             for name in ("latitude", "longitude", "num_victims", "num_perpetrators", "victim_age"):
@@ -106,6 +106,21 @@ class PipelineTest(unittest.TestCase):
                     self.csv.write_text(f"incident_id,{field}\nTEST,{value}\n")
                     with self.assertRaisesRegex(ValueError, field.capitalize()):
                         validated_graph(self.csv)
+
+    def test_release_choices(self):
+        from schema import SCHEMA as fields
+
+        for field, predicate in [("violence_type", SORD.violenceType),
+                                 ("incident_time_range", SCHEMA.temporal), ("victim_gender", SORD.gender)]:
+            for value in ["", *fields[field]["choices"]]:
+                with self.subTest(field=field, value=value):
+                    self.csv.write_text(f"incident_id,{field}\nTEST, {value} \n")
+                    graph = validated_graph(self.csv)
+                    omitted = not value or (field == "incident_time_range" and value == "Unknown")
+                    expected = [] if omitted else [Literal(value)]
+                    self.assertEqual(list(graph.objects(None, predicate)), expected)
+                    self.assertEqual((None, HDS.incidentDomain, HDS.sexualViolence) in graph,
+                                     field == "violence_type" and value in ("Rape", "Sexual Assault"))
 
     def test_calendar_dates(self):
         fields = {"incident_date": SORD.incidentDate, "date_received": SORD.dateReportReceived,
@@ -188,7 +203,10 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(response.status_code, 422)
                     self.assertIn(message, response.json["message"])
             for field, value, message in [("latitude", "91", "Latitude"),
-                                          ("date_received", "2025-02-29", "date_received")]:
+                                          ("date_received", "2025-02-29", "date_received"),
+                                          ("violence_type", "unlisted", "violence_type"),
+                                          ("incident_time_range", "unlisted", "incident_time_range"),
+                                          ("victim_gender", "unlisted", "victim_gender")]:
                 self.csv.write_text(f"incident_id,{field}\nTEST-01,{value}\n")
                 for endpoint in (route, "/convert_and_upload"):
                     with patch.object(web, "ensure_fuseki_dataset") as ensure_dataset:
