@@ -7,7 +7,7 @@ from pathlib import Path
 from schema import SCHEMA as FORM_FIELDS
 from hds_mapping import HDS, configured_path, load_terms, mapped_graph
 from hds_model import load_hds_model
-from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
+from rdflib import Graph, Namespace, Literal, RDF, RDFS, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
 SORD = Namespace("http://fieldlab2.org/ontology/sord#")
@@ -48,14 +48,10 @@ def add_date(graph, subject, predicate, row, field):
     graph.add((subject, predicate, Literal(parsed)))
 
 
-def build_graph(csv_file, model_source=None, *, terms=None):
-    if terms is None:
-        terms = load_terms()
-    model = load_hds_model(model_source, terms=terms)
+def build_source_graph(csv_file):
+    """Read the SafeLine source representation before applying CDM alignments."""
     seen = set()
     g = Graph()
-    for prefix, namespace in model.namespaces():
-        g.bind(prefix, namespace)
     g.bind("sord", SORD)
     g.bind("schema", SCHEMA)
     g.bind("geo", GEO)
@@ -86,13 +82,9 @@ def build_graph(csv_file, model_source=None, *, terms=None):
             # -------------------------
             # INCIDENT
             # -------------------------
-            g.add((incident_uri, RDF.type, terms["Incident"]))
             category = optional_choice(row, "violence_type")
-            if category in ("Rape", "Sexual Assault"):
-                g.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
             count = optional_integer(row.get("num_victims"))
             if count is not None:
-                g.add((incident_uri, terms["victimCount"], count))
                 g.add((incident_uri, SORD.numberOfVictims, count))
             g.add((incident_uri, RDF.type, SORD.SexualViolenceIncident))
 
@@ -174,6 +166,46 @@ def build_graph(csv_file, model_source=None, *, terms=None):
                 g.add((pub_uri, SCHEMA.url, Literal(row["pub_link"])))
 
     return g
+
+
+ALIGNMENT_FILE = Path(__file__).with_name("sord_to_cdm_mapper.ttl")
+
+
+def materialize_cdm(source, alignment, terms):
+    """Derive CDM instance triples from source RDF using the approved one-step alignments."""
+    classes = set(alignment.subject_objects(RDFS.subClassOf))
+    properties = set(alignment.subject_objects(RDFS.subPropertyOf))
+    if classes != {(SORD.SexualViolenceIncident, terms["Incident"])} or properties != {
+        (SORD.numberOfVictims, terms["victimCount"])
+    }:
+        raise ReleaseValidationError("The SORD alignment does not match the active release profile.")
+
+    cdm = Graph()
+    for source_class, target_class in classes:
+        for subject in source.subjects(RDF.type, source_class):
+            cdm.add((subject, RDF.type, target_class))
+    for source_property, target_property in properties:
+        for subject, value in source.subject_objects(source_property):
+            cdm.add((subject, target_property, value))
+
+    # Domain classification depends on the category value, not on the SORD class.
+    for category in ("Rape", "Sexual Assault"):
+        for incident in source.subjects(SORD.violenceType, Literal(category)):
+            if (incident, RDF.type, terms["Incident"]) in cdm:
+                cdm.add((incident, terms["incidentDomain"], terms["sexualViolence"]))
+    return cdm
+
+
+def build_graph(csv_file, model_source=None, *, terms=None):
+    if terms is None:
+        terms = load_terms()
+    model = load_hds_model(model_source, terms=terms)
+    source = build_source_graph(csv_file)
+    alignment = mapped_graph(ALIGNMENT_FILE, terms)
+    source += materialize_cdm(source, alignment, terms)
+    for prefix, namespace in model.namespaces():
+        source.bind(prefix, namespace)
+    return source
 
 
 # Maximum xsd:integer reported by the deployment's AllegroGraph 9.0.3 parser.

@@ -10,7 +10,7 @@ from pyshacl import validate
 from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
 
 import app as web
-from csv_reports_to_rdf import SORD, validated_graph
+from csv_reports_to_rdf import SORD, build_source_graph, materialize_cdm, validated_graph
 from hds_model import load_hds_model
 from hds_mapping import HDS, ROOT, incident_counts_query, load_terms, mapped_graph
 
@@ -80,6 +80,14 @@ class MappingTest(unittest.TestCase):
                 response = client.post(route)
                 self.assertEqual(response.status_code, 422)
                 self.assertIn("shared HDS", response.json["message"])
+            broken = self.model.parent / "broken-alignment.ttl"
+            broken.write_text("<urn:wrong> <urn:wrong> <urn:wrong> .")
+            previous = set(release)
+            with patch("csv_reports_to_rdf.ALIGNMENT_FILE", broken):
+                response = client.post(route)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("alignment", response.json["message"])
+            self.assertEqual(set(release), previous)
             self.assertEqual(post.call_count, 1)
 
         local = mapped_graph(ROOT / "ontology/safeline-shapes-v1.ttl", terms)
@@ -87,6 +95,22 @@ class MappingTest(unittest.TestCase):
         self.assertFalse(validate(release, shacl_graph=local)[0])
         alignment = mapped_graph(ROOT / "sord_to_cdm_mapper.ttl", terms)
         self.assertIn((SORD.numberOfVictims, RDFS.subPropertyOf, terms["victimCount"]), alignment)
+
+    def test_materialize_from_source_rdf(self):
+        terms = load_terms()
+        source = build_source_graph(self.csv)
+        incident, = source.subjects(RDF.type, SORD.SexualViolenceIncident)
+        before = set(source)
+        self.assertTrue(all(term not in terms.values() for triple in source for term in triple))
+        alignment = mapped_graph(ROOT / "sord_to_cdm_mapper.ttl", terms)
+        derived = materialize_cdm(source, alignment, terms)
+        self.assertEqual(set(derived), {
+            (incident, RDF.type, terms["Incident"]),
+            (incident, terms["incidentDomain"], terms["sexualViolence"]),
+            (incident, terms["victimCount"], Literal(3)),
+        })
+        self.assertEqual(set(source), before)
+        self.assertEqual(set(validated_graph(self.csv)), before | set(derived))
 
     def test_bad_mappings_fail_before_release(self):
         for changes in ({"victimCount": "relative"}, {"victimCount": "urn:metrics:missing"},
