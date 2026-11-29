@@ -1,5 +1,7 @@
 import csv
 import json
+import logging
+import math
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -7,6 +9,7 @@ from urllib.parse import quote
 from pathlib import Path
 
 from owlrl import DeductiveClosure, OWLRL_Semantics
+from owlrl.Namespaces import ERRNS
 from schema import SCHEMA as FORM_FIELDS
 from hds_mapping import HDS, absolute_iri, configured_value, configured_path, load_terms, mapped_graph
 from hds_model import load_hds_model
@@ -143,10 +146,17 @@ def read_csv_graph(csv_file, direct=None, terms=None):
                 emit(loc_uri, SORD.camp, Literal(row["camp"]))
                 
             # Standards-Aligned GEO Mapping
-            if row.get("latitude") and row["latitude"] != "None":
-                emit(loc_uri, GEO.lat, Literal(row["latitude"], datatype=XSD.float))
-            if row.get("longitude") and row["longitude"] != "None":
-                emit(loc_uri, GEO.long, Literal(row["longitude"], datatype=XSD.float))
+            for field, predicate in (("latitude", GEO.lat), ("longitude", GEO.long)):
+                value = row.get(field)
+                if value in (None, "", "None"):
+                    continue
+                try:
+                    number = float(value)
+                    if not math.isfinite(number):
+                        raise ValueError
+                except ValueError:
+                    raise ReleaseValidationError(f"{field.capitalize()} must be a finite number.") from None
+                emit(loc_uri, predicate, Literal(value, datatype=XSD.float))
 
             # -------------------------
             # VICTIM
@@ -189,11 +199,33 @@ def read_csv_graph(csv_file, direct=None, terms=None):
 ALIGNMENT_FILE = Path(__file__).with_name("sord_to_cdm_mapper.ttl")
 
 
+def reasoning_error_count(closure):
+    nodes = list(closure.subjects(RDF.type, ERRNS.ErrorMessage))
+    if not nodes:
+        return 0
+    # owlrl 7.6.2 rejects zero in its float/double lexical converter. Exempt only
+    # that exact diagnostic for a literal independently verified as numeric zero.
+    zero_messages = {
+        f"Lexical value of the literal '{value}' does not match its datatype ({value.datatype})"
+        for value in closure.objects()
+        if isinstance(value, Literal) and value.datatype in (XSD.float, XSD.double)
+        and value.value == 0 and Decimal(str(value)).is_zero()
+    }
+    return sum(
+        1 for node in nodes
+        if str(closure.value(node, ERRNS.error)) not in zero_messages
+    )
+
+
 def materialize_cdm(source, alignment, terms, model):
     """Reason on a working graph and select CDM instance triples for release."""
     sord_model = Graph().parse(Path(__file__).with_name("sord_ontology.ttl"), format="turtle")
     closure = source + sord_model + model + alignment
     DeductiveClosure(OWLRL_Semantics).expand(closure)
+    diagnostic_count = reasoning_error_count(closure)
+    if diagnostic_count:
+        logging.getLogger(__name__).warning("OWL-RL materialization rejected the release (%d diagnostics).", diagnostic_count)
+        raise ReleaseValidationError("OWL-RL detected an inconsistency in the release.")
 
     # These two entailments are required by the SafeLine aggregate contract.
     if ((SORD.SexualViolenceIncident, RDFS.subClassOf, terms["Incident"]) not in closure

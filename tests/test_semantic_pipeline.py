@@ -35,7 +35,7 @@ class PipelineTest(unittest.TestCase):
         import re
         from schema import SCHEMA as fields
 
-        table = (ROOT / "docs/field-mapping.md").read_text()
+        table = (ROOT / "docs/field-mapping.md").read_text(encoding="utf-8")
         rows = re.findall(r"^\| ([a-z_]+) \|", table, re.MULTILINE)
         self.assertCountEqual(rows, fields)
         terms = Graph().parse(ROOT / "sord_ontology.ttl")

@@ -35,7 +35,7 @@ def main():
             return response.json()
 
     with TemporaryDirectory() as temp, patch.object(web, "CSV_FILE", str(Path(temp) / "test.csv")), \
-         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES=""), \
+         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="", HDS_TERM_MAPPING="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
          patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
         aggregate = incident_counts_query()
         client = web.app.test_client()

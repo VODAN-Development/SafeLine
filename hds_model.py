@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from hds_mapping import HDS, load_terms
+from hds_mapping import HDS, configured_path, load_terms
 from dotenv import dotenv_values
 #OWL: Web Ontology Language. Used to define and instantiate Web ontologies. It provides a rich set of constructs for describing classes, properties, and relationships between entities in a knowledge domain.
 #RDF: Resource Description Framework. A standard model for data interchange on the web. It represents information as triples (subject, predicate, object) and is used to describe relationships between resources.
@@ -93,7 +93,7 @@ def load_hds_model(source=None, *, terms=None, direct=None):
             raise ValueError(f"Unsupported model URL scheme: {urlsplit(location).scheme}")
         return local_model(source, terms, direct)
 
-    directory = Path(os.getenv("HDS_MODEL_CACHE_DIR") or PROJECT_ROOT / "instance" / "hds-models")
+    directory = configured_path("HDS_MODEL_CACHE_DIR", "instance/hds-models")
     cache = directory / (hashlib.sha256(location.encode()).hexdigest() + ".nt")
     try:
         with urlopen(location, timeout=10) as response:

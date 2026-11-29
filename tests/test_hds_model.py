@@ -33,6 +33,22 @@ class ModelTest(unittest.TestCase):
             self.assertTrue(isomorphic(load_hds_model(url), load_hds_model()))
         fetch.assert_called_once_with(url, timeout=10)
 
+    def test_remote_cache_reads_project_env_and_process_override(self):
+        url = "https://example.org/model.ttl"
+        with TemporaryDirectory() as directory, patch("hds_mapping.ROOT", Path(directory)):
+            root = Path(directory)
+            (root / ".env").write_text("HDS_MODEL_CACHE_DIR=cache-from-file\n")
+            with patch.dict(os.environ, HDS_TERM_MAPPING=str(DEFAULT_MODEL.parent.parent / "config/hds-terms.json")):
+                os.environ.pop("HDS_MODEL_CACHE_DIR", None)
+                for cache in ("cache-from-file", "cache-from-process"):
+                    if cache == "cache-from-process":
+                        os.environ["HDS_MODEL_CACHE_DIR"] = cache
+                    response = BytesIO(DEFAULT_MODEL.read_bytes())
+                    response.geturl = lambda: url
+                    with patch("hds_model.urlopen", return_value=response):
+                        load_hds_model(url)
+                    self.assertEqual(len(list((root / cache).glob("*.nt"))), 1)
+
     def test_missing_local_model_raises(self):
         with TemporaryDirectory() as directory:
             with self.assertRaises(FileNotFoundError):

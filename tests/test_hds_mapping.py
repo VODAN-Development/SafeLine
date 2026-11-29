@@ -10,7 +10,7 @@ from pyshacl import validate
 from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
 
 import app as web
-from csv_reports_to_rdf import SORD, build_source_graph, materialize_cdm, validated_graph
+from csv_reports_to_rdf import ReleaseValidationError, SORD, convert, build_source_graph, materialize_cdm, validated_graph
 from hds_model import load_hds_model
 from hds_mapping import HDS, ROOT, incident_counts_query, load_terms, mapped_graph
 
@@ -95,6 +95,35 @@ class MappingTest(unittest.TestCase):
         self.assertFalse(validate(release, shacl_graph=local)[0])
         alignment = mapped_graph(ROOT / "sord_to_cdm_mapper.ttl", terms)
         self.assertIn((SORD.numberOfVictims, RDFS.subPropertyOf, terms["victimCount"]), alignment)
+
+    def test_inconsistent_alignment_blocks_both_uploads_and_file_export(self):
+        self.csv.write_text("incident_id,latitude\nTEST,0\n")
+        alignment = self.csv.with_suffix(".ttl")
+        alignment.write_text((ROOT / "sord_to_cdm_mapper.ttl").read_text() +
+                             "\nsord:SexualViolenceIncident owl:disjointWith hds:Incident .\n")
+        output = self.csv.with_name("previous.ttl")
+        convert(self.csv, output)
+        previous = output.read_bytes()
+        message = "OWL-RL detected an inconsistency in the release."
+        with patch("csv_reports_to_rdf.ALIGNMENT_FILE", alignment), \
+             patch.multiple(web, AG_BASE_URL="http://localhost", AG_REPO="test", AG_USER="test", AG_PASSWORD="test"), \
+             patch.dict(web.app.config, SECRET_KEY="test"), patch.object(web, "requests") as transport, \
+             patch.object(web, "ensure_fuseki_dataset") as ensure, self.assertLogs("csv_reports_to_rdf") as logs:
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reviewer"
+            for route in ("/convert_and_upload", "/convert_and_upload_allegrograph"):
+                response = client.post(route)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json["message"], message)
+            with self.assertRaises(ReleaseValidationError):
+                convert(self.csv, output)
+        self.assertFalse(transport.mock_calls)
+        ensure.assert_not_called()
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertEqual(len(logs.records), 3)
+        for record in logs.records:
+            self.assertRegex(record.getMessage(), r"^OWL-RL materialization rejected the release \(\d+ diagnostics\)\.$")
 
     def test_materialize_from_source_rdf(self):
         terms = load_terms()
