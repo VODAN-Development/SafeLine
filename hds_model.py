@@ -9,6 +9,11 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+#OWL: Web Ontology Language. Used to define and instantiate Web ontologies. It provides a rich set of constructs for describing classes, properties, and relationships between entities in a knowledge domain.
+#RDF: Resource Description Framework. A standard model for data interchange on the web. It represents information as triples (subject, predicate, object) and is used to describe relationships between resources.
+#RDFS: RDF Schema. A semantic extension of RDF that provides mechanisms for describing groups of related resources and the relationships between them. It allows for the definition of classes, properties, and hierarchies.
+#SKOS: Simple Knowledge Organization System. A W3C standard for representing knowledge organization systems such as thesauri, classification schemes, and taxonomies. It provides a way to represent concepts, labels, and relationships between concepts in a structured manner.
+#XSD: XML Schema Definition. A language used to define the structure and data types of XML documents. It provides a way to specify the expected format and constraints for XML elements and attributes. 
 from rdflib import Graph, Namespace, OWL, RDF, RDFS, SKOS, XSD
 
 DEFAULT_MODEL = Path(__file__).resolve().parent / "ontology" / "hds-provisional.ttl"
