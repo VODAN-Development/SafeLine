@@ -15,7 +15,7 @@ HDS = Namespace("urn:safeline:provisional:hds:")
 
 class ModelTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="")
+        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES="")
         config.start()
         self.addCleanup(config.stop)
 

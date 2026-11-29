@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from hds_mapping import incident_counts_query
 import app as web
 import requests
 
@@ -21,7 +22,6 @@ def main():
     url = web.AG_BASE_URL.rstrip("/").removesuffix("/webview") + "/repositories/" + web.AG_REPO
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable the acceptance checks.")
-    aggregate = (Path(__file__).resolve().parents[1] / "queries/hds-incident-counts.rq").read_text()
     auth = (web.AG_USER, web.AG_PASSWORD)
     target = "urn:safeline:test:" + uuid4().hex
     other = target + ":other"
@@ -35,8 +35,9 @@ def main():
             return response.json()
 
     with TemporaryDirectory() as temp, patch.object(web, "CSV_FILE", str(Path(temp) / "test.csv")), \
-         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE=""), \
+         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES=""), \
          patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
+        aggregate = incident_counts_query()
         client = web.app.test_client()
         with client.session_transaction() as session:
             session["role"] = "reporter"

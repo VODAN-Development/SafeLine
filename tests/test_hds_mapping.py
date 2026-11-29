@@ -1,0 +1,109 @@
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from pyshacl import validate
+from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
+
+import app as web
+from csv_reports_to_rdf import SORD, validated_graph
+from hds_model import load_hds_model
+from hds_mapping import HDS, ROOT, incident_counts_query, load_terms, mapped_graph
+
+
+class MappingTest(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        self.model = root / "model.ttl"
+        self.mapping = root / "mapping.json"
+        self.shared = root / "shared.ttl"
+        self.csv = root / "release.csv"
+        self.csv.write_text("incident_id,num_victims,violence_type\nTEST,3,Sexual Assault\n")
+        self.values = {"Incident": "urn:example:events:Report", "victimCount": "urn:metrics:people",
+                       "incidentDomain": "urn:example:category", "sexualViolence": "urn:codes:SV"}
+        self.mapping.write_text(json.dumps(self.values))
+        # Independent vocabulary fixture with renamed terms in different namespaces.
+        self.model.write_text("""
+            @prefix owl: <http://www.w3.org/2002/07/owl#> .
+            @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+            @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+            @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+            <urn:example:events:Report> a owl:Class .
+            <urn:codes:SV> a skos:Concept .
+            <urn:metrics:people> a owl:DatatypeProperty ;
+                rdfs:domain <urn:example:events:Report> ; rdfs:range xsd:integer .
+            <urn:example:category> a owl:ObjectProperty ;
+                rdfs:domain <urn:example:events:Report> ; rdfs:range skos:Concept .
+        """)
+        settings = patch.dict(os.environ, HDS_MODEL_SOURCE=str(self.model),
+                              HDS_TERM_MAPPING=str(self.mapping), HDS_SHARED_SHAPES="",
+                              SAFELINE_RELEASE_CSV=str(self.csv), AG_RELEASE_GRAPH="urn:test:release")
+        settings.start()
+        self.addCleanup(settings.stop)
+
+    def test_mapped_release_and_shared_shapes(self):
+        store = Dataset()
+        target = URIRef("urn:test:release")
+
+        def upload(url, data, **kwargs):
+            self.assertEqual(data["infer"], "false")
+            store.update(data["query"])
+            return Mock()
+
+        with patch.multiple(web, AG_BASE_URL="https://example.invalid", AG_REPO="test",
+                            AG_USER="test", AG_PASSWORD="test"), patch.dict(web.app.config, SECRET_KEY="test"), \
+             patch.object(web.requests, "post", side_effect=upload) as post:
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reviewer"
+            route = "/convert_and_upload_allegrograph"
+            self.assertEqual(client.post(route).status_code, 200)
+            self.assertEqual(list(store.query(incident_counts_query())), [(target, Literal(1), Literal(3))])
+            release = store.graph(target)
+            terms = load_terms()
+            incident, = release.subjects(RDF.type, terms["Incident"])
+            self.assertIn((incident, terms["incidentDomain"], terms["sexualViolence"]), release)
+            self.assertFalse(any(str(term).startswith(str(HDS)) for triple in release for term in triple))
+            # A separate application's shared rule uses only the external model's IRIs.
+            self.shared.write_text("""
+                @prefix sh: <http://www.w3.org/ns/shacl#> .
+                <urn:test:shape> a sh:PropertyShape ; sh:targetClass <urn:example:events:Report> ;
+                    sh:path <urn:metrics:people> ; sh:maxInclusive 2 .
+            """)
+            with patch.dict(os.environ, HDS_SHARED_SHAPES=str(self.shared)):
+                response = client.post(route)
+                self.assertEqual(response.status_code, 422)
+                self.assertIn("shared HDS", response.json["message"])
+            self.assertEqual(post.call_count, 1)
+
+        local = mapped_graph(ROOT / "ontology/safeline-shapes-v1.ttl", terms)
+        release.set((incident, terms["victimCount"], Literal("invalid")))
+        self.assertFalse(validate(release, shacl_graph=local)[0])
+        alignment = mapped_graph(ROOT / "sord_to_cdm_mapper.ttl", terms)
+        self.assertIn((SORD.numberOfVictims, RDFS.subPropertyOf, terms["victimCount"]), alignment)
+
+    def test_bad_mappings_fail_before_release(self):
+        for changes in ({"victimCount": "relative"}, {"victimCount": "urn:metrics:missing"},
+                        {"victimCount": self.values["Incident"]}, {"extra": "urn:unused"}):
+            with self.subTest(changes=changes):
+                self.mapping.write_text(json.dumps(self.values | changes))
+                with self.assertRaises(ValueError):
+                    validated_graph(self.csv)
+
+    def test_cached_model_must_match_current_mapping(self):
+        url = "https://example.invalid/hds.ttl"
+        payload = BytesIO(self.model.read_bytes())
+        payload.geturl = lambda: url
+        with patch.dict(os.environ, HDS_MODEL_CACHE_DIR=str(self.model.parent)):
+            with patch("hds_model.urlopen", return_value=payload):
+                load_hds_model(url)
+            self.mapping.write_text(json.dumps(self.values | {"victimCount": "urn:metrics:updated"}))
+            with patch("hds_model.urlopen", side_effect=TimeoutError):
+                with self.assertRaisesRegex(ValueError, "required declaration"):
+                    load_hds_model(url)

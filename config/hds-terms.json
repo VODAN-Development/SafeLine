@@ -1,0 +1,6 @@
+{
+  "Incident": "urn:safeline:provisional:hds:Incident",
+  "victimCount": "urn:safeline:provisional:hds:victimCount",
+  "incidentDomain": "urn:safeline:provisional:hds:incidentDomain",
+  "sexualViolence": "urn:safeline:provisional:hds:sexualViolence"
+}

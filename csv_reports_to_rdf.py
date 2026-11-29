@@ -5,7 +5,8 @@ from urllib.parse import quote
 from pathlib import Path
 
 from schema import SCHEMA as FORM_FIELDS
-from hds_model import HDS, load_hds_model
+from hds_mapping import HDS, configured_path, load_terms, mapped_graph
+from hds_model import load_hds_model
 from rdflib import Graph, Namespace, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
@@ -47,11 +48,14 @@ def add_date(graph, subject, predicate, row, field):
     graph.add((subject, predicate, Literal(parsed)))
 
 
-def build_graph(csv_file, model_source=None):
-    load_hds_model(model_source)
+def build_graph(csv_file, model_source=None, *, terms=None):
+    if terms is None:
+        terms = load_terms()
+    model = load_hds_model(model_source, terms=terms)
     seen = set()
     g = Graph()
-    g.bind("hds", HDS)
+    for prefix, namespace in model.namespaces():
+        g.bind(prefix, namespace)
     g.bind("sord", SORD)
     g.bind("schema", SCHEMA)
     g.bind("geo", GEO)
@@ -82,13 +86,13 @@ def build_graph(csv_file, model_source=None):
             # -------------------------
             # INCIDENT
             # -------------------------
-            g.add((incident_uri, RDF.type, HDS.Incident))
+            g.add((incident_uri, RDF.type, terms["Incident"]))
             category = optional_choice(row, "violence_type")
             if category in ("Rape", "Sexual Assault"):
-                g.add((incident_uri, HDS.incidentDomain, HDS.sexualViolence))
+                g.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
             count = optional_integer(row.get("num_victims"))
             if count is not None:
-                g.add((incident_uri, HDS.victimCount, count))
+                g.add((incident_uri, terms["victimCount"], count))
                 g.add((incident_uri, SORD.numberOfVictims, count))
             g.add((incident_uri, RDF.type, SORD.SexualViolenceIncident))
 
@@ -183,11 +187,18 @@ class ReleaseValidationError(ValueError):
 def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     from pyshacl import validate
 
-    graph = build_graph(csv_file, model_source)
+    terms = load_terms()
+    graph = build_graph(csv_file, model_source, terms=terms)
     if not graph:
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
-    shapes = Graph().parse(directory / "safeline-shapes-v1.ttl")
+    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms)
+    shared_path = configured_path("HDS_SHARED_SHAPES")
+    if shared_path:
+        shared_shapes = Graph().parse(shared_path, format="turtle")
+        conforms, _, _ = validate(graph, shacl_graph=shared_shapes, inference="none")
+        if not conforms:
+            raise ReleaseValidationError("Release failed shared HDS SHACL validation.")
     conforms, report, _ = validate(graph, shacl_graph=shapes, inference="none")
     if not conforms:
         from rdflib.namespace import SH
