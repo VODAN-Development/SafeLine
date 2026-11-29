@@ -167,7 +167,7 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
     shapes = Graph()
-    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl"):
+    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl", "safeline-coordinates-v1.ttl"):
         shapes.parse(directory / name)
     conforms, report, _ = validate(graph, shacl_graph=shapes, inference="none")
     if not conforms:

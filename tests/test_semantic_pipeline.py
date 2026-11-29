@@ -10,7 +10,7 @@ from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
 from rdflib.compare import isomorphic
 
 import app as web
-from csv_reports_to_rdf import BASE, HDS, SORD, build_graph, validated_graph
+from csv_reports_to_rdf import BASE, GEO, HDS, SORD, build_graph, validated_graph
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = URIRef("urn:safeline:test:release:v1")
@@ -88,6 +88,25 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Victim age"):
             validated_graph(self.csv)
 
+    def test_coordinate_bounds_and_missing_values(self):
+        for lat, lon in [("-90", "180"), ("90", "-180"), ("0", "0"),
+                         ("12.25", ""), ("None", "-33.5")]:
+            with self.subTest(lat=lat, lon=lon):
+                self.csv.write_text(f"incident_id,latitude,longitude\nTEST,{lat},{lon}\n")
+                graph = validated_graph(self.csv)
+                for predicate, value in [(GEO.lat, lat), (GEO.long, lon)]:
+                    expected = [] if value in ("", "None") else [float(value)]
+                    self.assertEqual([float(obj) for obj in graph.objects(None, predicate)], expected)
+
+    def test_invalid_coordinates(self):
+        for field, values in [("latitude", ["-90.01", "90.01", "NaN", "invalid"]),
+                              ("longitude", ["-180.01", "180.01", "INF", "-INF"])]:
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    self.csv.write_text(f"incident_id,{field}\nTEST,{value}\n")
+                    with self.assertRaisesRegex(ValueError, field.capitalize()):
+                        validated_graph(self.csv)
+
     def test_conflicting_input(self):
         for count, copies in [("2.5", 1), ("-1", 1), ("2", 2)]:
             with self.subTest(count=count, copies=copies):
@@ -152,6 +171,13 @@ class PipelineTest(unittest.TestCase):
                     response = client.post(route)
                     self.assertEqual(response.status_code, 422)
                     self.assertIn(message, response.json["message"])
+            self.csv.write_text("incident_id,latitude\nTEST-01,91\n")
+            for endpoint in (route, "/convert_and_upload"):
+                with patch.object(web, "ensure_fuseki_dataset") as ensure_dataset:
+                    response = client.post(endpoint)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertIn("Latitude", response.json["message"])
+                    ensure_dataset.assert_not_called()
             self.assertEqual(upload.call_count, 3)
             self.assertEqual(set(store.graph(TARGET)), previous)
             self.assertIn(marker, store.graph(other))
