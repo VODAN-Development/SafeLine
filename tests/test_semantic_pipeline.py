@@ -22,11 +22,11 @@ class PipelineTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.csv = Path(directory.name) / "test.csv"
 
-    def write(self, count="2", category="Sexual Assault", copies=1):
+    def write(self, count="2", category="Sexual Assault", copies=1, age="", perpetrators=""):
         with self.csv.open("w", encoding="utf-8-sig", newline="") as output:
             writer = csv.writer(output)
-            writer.writerow(["incident_id", "violence_type", "num_victims", "incident_date"])
-            writer.writerows([["TEST-01", category, count, "2026-01-02"]] * copies)
+            writer.writerow(["incident_id", "violence_type", "num_victims", "incident_date", "victim_age", "num_perpetrators"])
+            writer.writerows([["TEST-01", category, count, "2026-01-02", age, perpetrators]] * copies)
 
     def test_field_inventory_and_ontology_alignment(self):
         import re
@@ -71,6 +71,19 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn((None, HDS.incidentDomain, None), graph)
         self.write("")
         self.assertNotIn((None, HDS.victimCount, None), validated_graph(self.csv))
+
+    def test_numeric_boundaries(self):
+        maximum = 154742504910672534362390527
+        for age in ("", "0", "130"):
+            self.write(str(maximum), age=age)
+            validated_graph(self.csv, for_allegrograph=True)
+        self.write(str(maximum + 1))
+        validated_graph(self.csv)
+        with self.assertRaisesRegex(ValueError, "AllegroGraph storage limit"):
+            validated_graph(self.csv, for_allegrograph=True)
+        self.write(age="131")
+        with self.assertRaisesRegex(ValueError, "Victim age"):
+            validated_graph(self.csv)
 
     def test_conflicting_input(self):
         for count, copies in [("2.5", 1), ("-1", 1), ("2", 2)]:
@@ -128,6 +141,14 @@ class PipelineTest(unittest.TestCase):
             previous = set(store.graph(TARGET))
             self.write("bad")
             self.assertEqual(client.post(route).status_code, 422)
+            for fields, message in [({"age": "9999999"}, "Victim age"),
+                                    ({"count": "9" * 68}, "storage limit"),
+                                    ({"perpetrators": "9" * 68}, "storage limit")]:
+                with self.subTest(fields=fields):
+                    self.write(**fields)
+                    response = client.post(route)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertIn(message, response.json["message"])
             self.assertEqual(upload.call_count, 3)
             self.assertEqual(set(store.graph(TARGET)), previous)
             self.assertIn(marker, store.graph(other))

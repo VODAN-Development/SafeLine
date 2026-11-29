@@ -151,16 +151,37 @@ def build_graph(csv_file, model_source=DEFAULT_MODEL):
     return g
 
 
-def validated_graph(csv_file, model_source=DEFAULT_MODEL):
+# Maximum xsd:integer reported by the deployment's AllegroGraph 9.0.3 parser.
+ALLEGROGRAPH_INTEGER_MAX = 154742504910672534362390527
+
+
+class ReleaseValidationError(ValueError):
+    """A release rejection with a message safe to return to the reviewer."""
+
+
+def validated_graph(csv_file, model_source=DEFAULT_MODEL, *, for_allegrograph=False):
     from pyshacl import validate
 
     graph = build_graph(csv_file, model_source)
     if not graph:
         raise ValueError("Empty release")
-    conforms, _, _ = validate(graph, shacl_graph=str(Path(__file__).with_name("ontology") / "safeline-shapes-v1.ttl"),
-                              inference="none")
+    directory = Path(__file__).with_name("ontology")
+    shapes = Graph()
+    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl"):
+        shapes.parse(directory / name)
+    conforms, report, _ = validate(graph, shacl_graph=shapes, inference="none")
     if not conforms:
-        raise ValueError("Release failed SafeLine SHACL v1 validation")
+        from rdflib.namespace import SH
+
+        for shape in report.objects(None, SH.sourceShape):
+            message = shapes.value(shape, SH.message)
+            if message is not None:
+                raise ReleaseValidationError(str(message))
+        raise ReleaseValidationError("Release failed SafeLine SHACL validation.")
+    if for_allegrograph:
+        for value in graph.objects():
+            if isinstance(value, Literal) and value.datatype == XSD.integer and int(value) > ALLEGROGRAPH_INTEGER_MAX:
+                raise ReleaseValidationError("An integer exceeds the AllegroGraph storage limit.")
     return graph
 
 

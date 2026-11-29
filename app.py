@@ -1,7 +1,7 @@
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify
 from rdflib import URIRef
 from urllib.parse import urlsplit
-from csv_reports_to_rdf import validated_graph
+from csv_reports_to_rdf import ReleaseValidationError, validated_graph
 from hds_model import DEFAULT_MODEL
 import csv
 import os
@@ -147,6 +147,8 @@ def convert_and_upload():
         graph = validated_graph(os.getenv("SAFELINE_RELEASE_CSV") or CSV_FILE,
                                 os.getenv("HDS_MODEL_SOURCE") or DEFAULT_MODEL)
         ttl_data = graph.serialize(format="turtle", encoding="utf-8")
+    except ReleaseValidationError as exc:
+        return jsonify(success=False, message=str(exc)), 422
     except Exception:
         return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
 
@@ -192,7 +194,9 @@ def convert_and_upload_allegrograph():
 
     try:
         graph = validated_graph(os.getenv("SAFELINE_RELEASE_CSV") or CSV_FILE,
-                                os.getenv("HDS_MODEL_SOURCE") or DEFAULT_MODEL)
+                                os.getenv("HDS_MODEL_SOURCE") or DEFAULT_MODEL, for_allegrograph=True)
+    except ReleaseValidationError as exc:
+        return jsonify(success=False, message=str(exc)), 422
     except Exception:
         return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
 

@@ -47,15 +47,20 @@ def main():
             session["role"] = "reviewer"
         try:
             query(f"INSERT DATA {{ GRAPH <{other}> {{ <{other}> a <{other}> }} }}")
-            for value, expected in [(None, 2), (None, 2), ("3", 3), ("invalid", 3)]:
-                if value is not None:
-                    data["num_victims"] = value
+            for correction, status, expected in [
+                ({}, 200, 2), ({}, 200, 2), ({"num_victims": "3"}, 200, 3),
+                ({"num_victims": "invalid"}, 422, 3),
+                ({"num_victims": "9" * 68}, 422, 3),
+                ({"num_victims": "3", "victim_age": "9999999"}, 422, 3),
+            ]:
+                if correction:
+                    data.update(correction)
                     with open(web.CSV_FILE, "w", newline="", encoding="utf-8") as output:
                         writer = csv.DictWriter(output, fieldnames=data)
                         writer.writeheader()
                         writer.writerow(data)
                 response = client.post("/convert_and_upload_allegrograph")
-                assert response.status_code == (422 if value == "invalid" else 200), response.json
+                assert response.status_code == status, response.json
                 result = query(aggregate, True)
                 rows = [row for row in result["results"]["bindings"] if row["release"]["value"] == target]
                 counts = [(int(row["incidents"]["value"]), int(row["victims"]["value"])) for row in rows]
