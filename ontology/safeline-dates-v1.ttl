@@ -1,0 +1,17 @@
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix sord: <http://fieldlab2.org/ontology/sord#> .
+@prefix schema: <http://schema.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# The existing incident shape already covers sord:incidentDate.
+<urn:safeline:quality:v1:received> a sh:PropertyShape ;
+    sh:targetSubjectsOf sord:dateReportReceived ; sh:path sord:dateReportReceived ;
+    sh:datatype xsd:date ; sh:maxCount 1 .
+
+<urn:safeline:quality:v1:recorded> a sh:PropertyShape ;
+    sh:targetSubjectsOf sord:dateReportRecorded ; sh:path sord:dateReportRecorded ;
+    sh:datatype xsd:date ; sh:maxCount 1 .
+
+<urn:safeline:quality:v1:published> a sh:PropertyShape ;
+    sh:targetSubjectsOf schema:datePublished ; sh:path schema:datePublished ;
+    sh:datatype xsd:date ; sh:maxCount 1 .

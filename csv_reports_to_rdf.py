@@ -1,4 +1,5 @@
 import csv
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from pathlib import Path
@@ -23,6 +24,19 @@ def optional_integer(value):
     if not number.is_finite() or number != number.to_integral_value() or number < 0:
         raise ValueError("Expected a nonnegative whole number")
     return Literal(int(number), datatype=XSD.integer)
+
+
+def add_date(graph, subject, predicate, row, field):
+    value = row.get(field)
+    if not value:
+        return
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        parsed = None
+    if parsed is None or parsed.isoformat() != value:
+        raise ReleaseValidationError(f"{field} must be a valid calendar date in YYYY-MM-DD format.")
+    graph.add((subject, predicate, Literal(parsed)))
 
 
 def build_graph(csv_file, model_source=None):
@@ -73,13 +87,10 @@ def build_graph(csv_file, model_source=None):
                 g.add((incident_uri, SORD.organisationId, Literal(row["org_id"])))
             if row.get("input_by"):
                 g.add((incident_uri, SORD.inputBy, Literal(row["input_by"])))
-            if row.get("date_received"):
-                g.add((incident_uri, SORD.dateReportReceived, Literal(row["date_received"], datatype=XSD.date)))
-            if row.get("date_recorded"):
-                g.add((incident_uri, SORD.dateReportRecorded, Literal(row["date_recorded"], datatype=XSD.date)))
+            add_date(g, incident_uri, SORD.dateReportReceived, row, "date_received")
+            add_date(g, incident_uri, SORD.dateReportRecorded, row, "date_recorded")
             
-            if row.get("incident_date"):
-                g.add((incident_uri, SORD.incidentDate, Literal(row["incident_date"], datatype=XSD.date)))
+            add_date(g, incident_uri, SORD.incidentDate, row, "incident_date")
             
             # Map time range to schema.org temporal tracking
             if row.get("incident_time_range") and row["incident_time_range"] != "Unknown":
@@ -143,8 +154,7 @@ def build_graph(csv_file, model_source=None):
 
             if row.get("pub_type"):
                 g.add((pub_uri, SORD.publicationType, Literal(row["pub_type"])))
-            if row.get("pub_date"):
-                g.add((pub_uri, SCHEMA.datePublished, Literal(row["pub_date"], datatype=XSD.date)))
+            add_date(g, pub_uri, SCHEMA.datePublished, row, "pub_date")
             if row.get("pub_link"):
                 g.add((pub_uri, SCHEMA.url, Literal(row["pub_link"])))
 
@@ -167,7 +177,8 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
     shapes = Graph()
-    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl", "safeline-coordinates-v1.ttl"):
+    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl", "safeline-coordinates-v1.ttl",
+                 "safeline-dates-v1.ttl"):
         shapes.parse(directory / name)
     conforms, report, _ = validate(graph, shacl_graph=shapes, inference="none")
     if not conforms:

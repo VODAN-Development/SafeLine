@@ -6,11 +6,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch, Mock
 
 from pyshacl import validate
-from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef
+from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef, XSD
 from rdflib.compare import isomorphic
 
 import app as web
-from csv_reports_to_rdf import BASE, GEO, HDS, SORD, build_graph, validated_graph
+from csv_reports_to_rdf import BASE, GEO, HDS, SCHEMA, SORD, build_graph, validated_graph
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = URIRef("urn:safeline:test:release:v1")
@@ -107,6 +107,22 @@ class PipelineTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, field.capitalize()):
                         validated_graph(self.csv)
 
+    def test_calendar_dates(self):
+        fields = {"incident_date": SORD.incidentDate, "date_received": SORD.dateReportReceived,
+                  "date_recorded": SORD.dateReportRecorded, "pub_date": SCHEMA.datePublished}
+        for field, predicate in fields.items():
+            for value in ("2024-02-29", "", "2025-02-29", "2026-04-31", "20260101", "2026-01-01T12:00:00"):
+                with self.subTest(field=field, value=value):
+                    self.csv.write_text(f"incident_id,{field}\nTEST,{value}\n")
+                    if value == "2024-02-29":
+                        self.assertEqual(list(validated_graph(self.csv).objects(None, predicate)),
+                                         [Literal(value, datatype=XSD.date)])
+                    elif not value:
+                        self.assertNotIn((None, predicate, None), validated_graph(self.csv))
+                    else:
+                        with self.assertRaisesRegex(ValueError, field):
+                            validated_graph(self.csv)
+
     def test_conflicting_input(self):
         for count, copies in [("2.5", 1), ("-1", 1), ("2", 2)]:
             with self.subTest(count=count, copies=copies):
@@ -171,13 +187,15 @@ class PipelineTest(unittest.TestCase):
                     response = client.post(route)
                     self.assertEqual(response.status_code, 422)
                     self.assertIn(message, response.json["message"])
-            self.csv.write_text("incident_id,latitude\nTEST-01,91\n")
-            for endpoint in (route, "/convert_and_upload"):
-                with patch.object(web, "ensure_fuseki_dataset") as ensure_dataset:
-                    response = client.post(endpoint)
-                    self.assertEqual(response.status_code, 422)
-                    self.assertIn("Latitude", response.json["message"])
-                    ensure_dataset.assert_not_called()
+            for field, value, message in [("latitude", "91", "Latitude"),
+                                          ("date_received", "2025-02-29", "date_received")]:
+                self.csv.write_text(f"incident_id,{field}\nTEST-01,{value}\n")
+                for endpoint in (route, "/convert_and_upload"):
+                    with patch.object(web, "ensure_fuseki_dataset") as ensure_dataset:
+                        response = client.post(endpoint)
+                        self.assertEqual(response.status_code, 422)
+                        self.assertIn(message, response.json["message"])
+                        ensure_dataset.assert_not_called()
             self.assertEqual(upload.call_count, 3)
             self.assertEqual(set(store.graph(TARGET)), previous)
             self.assertIn(marker, store.graph(other))
