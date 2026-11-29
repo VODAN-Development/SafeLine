@@ -187,10 +187,7 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     if not graph:
         raise ValueError("Empty release")
     directory = Path(__file__).with_name("ontology")
-    shapes = Graph()
-    for name in ("safeline-shapes-v1.ttl", "safeline-numeric-v1.ttl", "safeline-coordinates-v1.ttl",
-                 "safeline-dates-v1.ttl"):
-        shapes.parse(directory / name)
+    shapes = Graph().parse(directory / "safeline-shapes-v1.ttl")
     conforms, report, _ = validate(graph, shacl_graph=shapes, inference="none")
     if not conforms:
         from rdflib.namespace import SH
