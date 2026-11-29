@@ -4,10 +4,11 @@ from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 from pathlib import Path
 
+from owlrl import DeductiveClosure, OWLRL_Semantics
 from schema import SCHEMA as FORM_FIELDS
 from hds_mapping import HDS, configured_path, load_terms, mapped_graph
 from hds_model import load_hds_model
-from rdflib import Graph, Namespace, Literal, RDF, RDFS, XSD, URIRef
+from rdflib import Graph, Namespace, Literal, OWL, RDF, RDFS, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
 SORD = Namespace("http://fieldlab2.org/ontology/sord#")
@@ -171,28 +172,26 @@ def build_source_graph(csv_file):
 ALIGNMENT_FILE = Path(__file__).with_name("sord_to_cdm_mapper.ttl")
 
 
-def materialize_cdm(source, alignment, terms):
-    """Derive CDM instance triples from source RDF using the approved one-step alignments."""
-    classes = set(alignment.subject_objects(RDFS.subClassOf))
-    properties = set(alignment.subject_objects(RDFS.subPropertyOf))
-    if classes != {(SORD.SexualViolenceIncident, terms["Incident"])} or properties != {
-        (SORD.numberOfVictims, terms["victimCount"])
-    }:
-        raise ReleaseValidationError("The SORD alignment does not match the active release profile.")
+def materialize_cdm(source, alignment, terms, model):
+    """Reason on a working graph and select CDM instance triples for release."""
+    sord_model = Graph().parse(Path(__file__).with_name("sord_ontology.ttl"), format="turtle")
+    closure = source + sord_model + model + alignment
+    DeductiveClosure(OWLRL_Semantics).expand(closure)
 
+    # These two entailments are required by the SafeLine aggregate contract.
+    if ((SORD.SexualViolenceIncident, RDFS.subClassOf, terms["Incident"]) not in closure
+            or (SORD.numberOfVictims, RDFS.subPropertyOf, terms["victimCount"]) not in closure):
+        raise ReleaseValidationError("The SORD alignment does not entail the required CDM mappings.")
+
+    classes = set(model.subjects(RDF.type, OWL.Class)) | set(model.subjects(RDF.type, RDFS.Class))
+    properties = set()
+    for kind in (OWL.DatatypeProperty, OWL.ObjectProperty, RDF.Property):
+        properties.update(model.subjects(RDF.type, kind))
     cdm = Graph()
-    for source_class, target_class in classes:
-        for subject in source.subjects(RDF.type, source_class):
-            cdm.add((subject, RDF.type, target_class))
-    for source_property, target_property in properties:
-        for subject, value in source.subject_objects(source_property):
-            cdm.add((subject, target_property, value))
-
-    # Domain classification depends on the category value, not on the SORD class.
-    for category in ("Rape", "Sexual Assault"):
-        for incident in source.subjects(SORD.violenceType, Literal(category)):
-            if (incident, RDF.type, terms["Incident"]) in cdm:
-                cdm.add((incident, terms["incidentDomain"], terms["sexualViolence"]))
+    for subject in set(source.subjects()):
+        for predicate, value in closure.predicate_objects(subject):
+            if predicate in properties or (predicate == RDF.type and isinstance(value, URIRef) and value in classes):
+                cdm.add((subject, predicate, value))
     return cdm
 
 
@@ -202,7 +201,7 @@ def build_graph(csv_file, model_source=None, *, terms=None):
     model = load_hds_model(model_source, terms=terms)
     source = build_source_graph(csv_file)
     alignment = mapped_graph(ALIGNMENT_FILE, terms)
-    source += materialize_cdm(source, alignment, terms)
+    source += materialize_cdm(source, alignment, terms, model)
     for prefix, namespace in model.namespaces():
         source.bind(prefix, namespace)
     return source

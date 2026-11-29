@@ -103,7 +103,7 @@ class MappingTest(unittest.TestCase):
         before = set(source)
         self.assertTrue(all(term not in terms.values() for triple in source for term in triple))
         alignment = mapped_graph(ROOT / "sord_to_cdm_mapper.ttl", terms)
-        derived = materialize_cdm(source, alignment, terms)
+        derived = materialize_cdm(source, alignment, terms, load_hds_model())
         self.assertEqual(set(derived), {
             (incident, RDF.type, terms["Incident"]),
             (incident, terms["incidentDomain"], terms["sexualViolence"]),
@@ -111,6 +111,21 @@ class MappingTest(unittest.TestCase):
         })
         self.assertEqual(set(source), before)
         self.assertEqual(set(validated_graph(self.csv)), before | set(derived))
+
+    def test_updated_alignment_and_model_materialize_new_term(self):
+        # A new CDM property and a two-step path require only Turtle changes.
+        with self.model.open("a") as model:
+            model.write("<urn:metrics:total> a <http://www.w3.org/2002/07/owl#DatatypeProperty> .\n")
+        alignment = self.model.parent / "extended.ttl"
+        alignment.write_text((ROOT / "sord_to_cdm_mapper.ttl").read_text() + """
+            hds:victimCount rdfs:subPropertyOf <urn:bridge:count> .
+            <urn:bridge:count> rdfs:subPropertyOf <urn:metrics:total> .
+        """)
+        with patch("csv_reports_to_rdf.ALIGNMENT_FILE", alignment):
+            release = validated_graph(self.csv)
+        self.assertIn((None, URIRef("urn:metrics:total"), Literal(3)), release)
+        self.assertNotIn((None, URIRef("urn:bridge:count"), None), release)
+        self.assertNotIn((None, RDFS.subPropertyOf, None), release)
 
     def test_bad_mappings_fail_before_release(self):
         for changes in ({"victimCount": "relative"}, {"victimCount": "urn:metrics:missing"},
