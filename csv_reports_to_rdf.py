@@ -1,15 +1,12 @@
 import csv
-import json
 import math
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
-from pathlib import Path
 
 from pyshacl import validate
 from schema import SCHEMA as FORM_FIELDS
-from hds_mapping import GEO, SCHEMA, SORD_FIELDS, absolute_iri, configured_path, load_terms, mapped_graph
+from hds_mapping import GEO, SCHEMA, configured_path, load_profile, load_local_shapes
 from hds_model import load_hds_model
 from rdflib import Graph, Literal, RDF, XSD, URIRef
 
@@ -48,11 +45,11 @@ def add_date(graph, subject, predicate, row, field):
     graph.add((subject, predicate, Literal(parsed)))
 
 
-def csv_to_hds_graph(csv_file, profile, terms):
+def csv_to_hds_graph(csv_file, profile):
     """Write each CSV row as statements about its incident and related entities."""
     seen = set()
     graph = Graph()
-    bindings = profile.bindings
+    terms = profile.terms
     graph.bind("schema", SCHEMA)
     graph.bind("geo", GEO)
 
@@ -86,49 +83,49 @@ def csv_to_hds_graph(csv_file, profile, terms):
             category = optional_choice(row, "violence_type")
             count = optional_integer(row.get("num_victims"))
             if count is not None:
-                graph.add((incident_uri, bindings["victimCount"], count))
-            graph.add((incident_uri, RDF.type, bindings["Incident"]))
+                graph.add((incident_uri, terms["victimCount"], count))
+            graph.add((incident_uri, RDF.type, terms["Incident"]))
 
             if row.get("org_id"):
-                graph.add((incident_uri, bindings["organisationId"], Literal(row["org_id"])))
+                graph.add((incident_uri, terms["organisationId"], Literal(row["org_id"])))
             if row.get("input_by"):
-                graph.add((incident_uri, bindings["inputBy"], Literal(row["input_by"])))
-            add_date(graph, incident_uri, bindings["dateReportReceived"], row, "date_received")
-            add_date(graph, incident_uri, bindings["dateReportRecorded"], row, "date_recorded")
+                graph.add((incident_uri, terms["inputBy"], Literal(row["input_by"])))
+            add_date(graph, incident_uri, terms["dateReportReceived"], row, "date_received")
+            add_date(graph, incident_uri, terms["dateReportRecorded"], row, "date_recorded")
             
-            add_date(graph, incident_uri, bindings["incidentDate"], row, "incident_date")
+            add_date(graph, incident_uri, terms["incidentDate"], row, "incident_date")
             
             # Map the configured time-of-day category
             time_range = optional_choice(row, "incident_time_range")
             if time_range and time_range != "Unknown":
-                graph.add((incident_uri, bindings["temporal"], Literal(time_range)))
+                graph.add((incident_uri, terms["temporal"], Literal(time_range)))
                 
             if category in profile.sexual_violence_categories:
                 graph.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
             if category:
-                graph.add((incident_uri, bindings["violenceType"], Literal(category)))
+                graph.add((incident_uri, terms["violenceType"], Literal(category)))
             if row.get("short_desc"):
-                graph.add((incident_uri, bindings["description"], Literal(row["short_desc"])))
+                graph.add((incident_uri, terms["description"], Literal(row["short_desc"])))
 
             # -------------------------
             # LOCATION
             # -------------------------
-            graph.add((incident_uri, bindings["hasLocation"], location_uri))
-            graph.add((location_uri, RDF.type, bindings["Location"]))
+            graph.add((incident_uri, terms["hasLocation"], location_uri))
+            graph.add((location_uri, RDF.type, terms["Location"]))
 
             if row.get("country"):
-                graph.add((location_uri, bindings["country"], Literal(row["country"])))
+                graph.add((location_uri, terms["country"], Literal(row["country"])))
             if row.get("state"):
-                graph.add((location_uri, bindings["state"], Literal(row["state"])))
+                graph.add((location_uri, terms["state"], Literal(row["state"])))
             if row.get("town"):
-                graph.add((location_uri, bindings["town"], Literal(row["town"])))
+                graph.add((location_uri, terms["town"], Literal(row["town"])))
             if row.get("village"):
-                graph.add((location_uri, bindings["village"], Literal(row["village"])))
+                graph.add((location_uri, terms["village"], Literal(row["village"])))
             if row.get("camp"):
-                graph.add((location_uri, bindings["camp"], Literal(row["camp"])))
+                graph.add((location_uri, terms["camp"], Literal(row["camp"])))
                 
             # Standards-Aligned GEO Mapping
-            for field, predicate in (("latitude", bindings["lat"]), ("longitude", bindings["long"])):
+            for field, predicate in (("latitude", terms["lat"]), ("longitude", terms["long"])):
                 value = row.get(field)
                 if value in (None, "", "None"):
                     continue
@@ -143,64 +140,39 @@ def csv_to_hds_graph(csv_file, profile, terms):
             # -------------------------
             # VICTIM
             # -------------------------
-            graph.add((incident_uri, bindings["hasVictim"], victim_uri))
-            graph.add((victim_uri, RDF.type, bindings["Victim"]))
+            graph.add((incident_uri, terms["hasVictim"], victim_uri))
+            graph.add((victim_uri, RDF.type, terms["Victim"]))
 
             if row.get("victim_age") and row["victim_age"] != "None":
-                graph.add((victim_uri, bindings["age"], optional_integer(row["victim_age"])))
+                graph.add((victim_uri, terms["age"], optional_integer(row["victim_age"])))
             gender = optional_choice(row, "victim_gender")
             if gender:
-                graph.add((victim_uri, bindings["gender"], Literal(gender)))
+                graph.add((victim_uri, terms["gender"], Literal(gender)))
 
             # -------------------------
             # PERPETRATOR
             # -------------------------
-            graph.add((incident_uri, bindings["hasPerpetrator"], perpetrator_uri))
-            graph.add((perpetrator_uri, RDF.type, bindings["Perpetrator"]))
+            graph.add((incident_uri, terms["hasPerpetrator"], perpetrator_uri))
+            graph.add((perpetrator_uri, RDF.type, terms["Perpetrator"]))
 
             if row.get("num_perpetrators") and row["num_perpetrators"] != "None":
-                graph.add((perpetrator_uri, bindings["numberOfPerpetrators"], optional_integer(row["num_perpetrators"])))
+                graph.add((perpetrator_uri, terms["numberOfPerpetrators"], optional_integer(row["num_perpetrators"])))
             if row.get("perp_affiliation"):
-                graph.add((perpetrator_uri, bindings["affiliation"], Literal(row["perp_affiliation"])))
+                graph.add((perpetrator_uri, terms["affiliation"], Literal(row["perp_affiliation"])))
 
             # -------------------------
             # PUBLICATION
             # -------------------------
-            graph.add((incident_uri, bindings["hasSource"], publication_uri))
-            graph.add((publication_uri, RDF.type, bindings["Publication"]))
+            graph.add((incident_uri, terms["hasSource"], publication_uri))
+            graph.add((publication_uri, RDF.type, terms["Publication"]))
 
             if row.get("pub_type"):
-                graph.add((publication_uri, bindings["publicationType"], Literal(row["pub_type"])))
-            add_date(graph, publication_uri, bindings["datePublished"], row, "pub_date")
+                graph.add((publication_uri, terms["publicationType"], Literal(row["pub_type"])))
+            add_date(graph, publication_uri, terms["datePublished"], row, "pub_date")
             if row.get("pub_link"):
-                graph.add((publication_uri, bindings["url"], Literal(row["pub_link"])))
+                graph.add((publication_uri, terms["url"], Literal(row["pub_link"])))
 
     return graph
-
-
-@dataclass(frozen=True)
-class DirectProfile:
-    bindings: dict
-    sexual_violence_categories: frozenset
-
-
-def load_direct_profile(terms):
-    path = configured_path("SAFELINE_DIRECT_MAPPING", "config/direct-hds.json")
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict) or not isinstance(raw.get("fieldTerms"), dict):
-        raise ValueError("Expected a direct HDS fieldTerms mapping")
-    categories = raw.get("sexualViolenceCategories")
-    if not isinstance(categories, list) or any(value not in FORM_FIELDS["violence_type"]["choices"] for value in categories):
-        raise ValueError("Unknown violence category in the direct HDS profile")
-    bindings = {}
-    for role, iri in raw["fieldTerms"].items():
-        bindings[role] = absolute_iri(iri, role)
-    if bindings.keys() != SORD_FIELDS.keys() - {"Incident", "victimCount"}:
-        raise ValueError("Direct mapping must cover the static field roles exactly")
-    bindings.update(Incident=terms["Incident"], victimCount=terms["victimCount"])
-    if len(set(bindings.values()) | {terms["incidentDomain"], terms["sexualViolence"]}) != len(bindings) + 2:
-        raise ValueError("Direct HDS terms must be distinct")
-    return DirectProfile(bindings, frozenset(categories))
 
 
 # Maximum xsd:integer reported by the deployment's AllegroGraph 9.0.3 parser.
@@ -213,19 +185,15 @@ class ReleaseValidationError(ValueError):
 
 def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     """Check the vocabulary, convert the CSV, then validate before any caller writes."""
-    terms = load_terms()
-    profile = load_direct_profile(terms)
-    model = load_hds_model(model_source, terms=terms, direct=profile.bindings)
-    graph = csv_to_hds_graph(csv_file, profile, terms)
+    profile = load_profile()
+    model = load_hds_model(model_source, terms=profile.terms)
+    graph = csv_to_hds_graph(csv_file, profile)
     # Prefixes make exported Turtle readable without copying the ontology into the release.
     for prefix, namespace in model.namespaces():
         graph.bind(prefix, namespace)
     if not graph:
         raise ValueError("Empty release")
-    directory = Path(__file__).with_name("ontology")
-    # Resolve the existing local shape paths to the properties emitted above.
-    shape_terms = {iri: profile.bindings[role] for role, iri in SORD_FIELDS.items()}
-    shapes = mapped_graph(directory / "safeline-shapes-v1.ttl", terms, shape_terms)
+    shapes = load_local_shapes(profile.terms)
     shared_path = configured_path("HDS_SHARED_SHAPES")
     if shared_path:
         shared_shapes = Graph().parse(shared_path, format="turtle")

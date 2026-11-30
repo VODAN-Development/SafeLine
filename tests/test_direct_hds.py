@@ -20,7 +20,7 @@ class DirectHDSTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.csv = Path(temp.name) / "reports.csv"
         self.settings = patch.dict(os.environ, SAFELINE_DIRECT_MAPPING="",
-                                   HDS_MODEL_SOURCE="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES="",
+                                   HDS_MODEL_SOURCE="", HDS_SHARED_SHAPES="",
                                    AG_RELEASE_GRAPH="urn:test:direct", SAFELINE_RELEASE_CSV=str(self.csv))
         self.settings.start()
         self.addCleanup(self.settings.stop)

@@ -1,37 +1,19 @@
-"""Resolve SafeLine's four HDS roles to IRIs in the selected vocabulary."""
+"""Load the SafeLine release profile and use its RDF terms for validation and reporting."""
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 
+from schema import SCHEMA as FORM_FIELDS
 from dotenv import dotenv_values
 from rdflib import Graph, Namespace, URIRef
 
 ROOT = Path(__file__).resolve().parent
 HDS = Namespace("urn:safeline:provisional:hds:")
-ROLES = ("Incident", "victimCount", "incidentDomain", "sexualViolence")
-
-
-SORD = Namespace("http://fieldlab2.org/ontology/sord#")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
-# Source identifiers in the local SHACL template, resolved to the active HDS terms.
-SORD_FIELDS = {
-    role: SORD[role] for role in (
-        "Location", "Victim", "Perpetrator", "Publication",
-        "hasLocation", "hasVictim", "hasPerpetrator", "hasSource",
-        "organisationId", "inputBy", "dateReportReceived", "dateReportRecorded",
-        "incidentDate", "violenceType", "country", "state", "town", "village",
-        "camp", "age", "gender", "numberOfPerpetrators", "affiliation", "publicationType",
-    )
-}
-SORD_FIELDS.update({
-    "Incident": SORD.SexualViolenceIncident, "victimCount": SORD.numberOfVictims,
-    "temporal": SCHEMA.temporal, "description": SCHEMA.description,
-    "url": SCHEMA.url, "datePublished": SCHEMA.datePublished,
-    "lat": GEO.lat, "long": GEO.long,
-})
 REUSED_PROPERTIES = {"description": SCHEMA.description, "lat": GEO.lat, "long": GEO.long}
 
 
@@ -53,46 +35,64 @@ def absolute_iri(iri, role):
     return URIRef(iri)
 
 
-def load_terms():
-    path = configured_path("HDS_TERM_MAPPING", "config/hds-terms.json")
+@dataclass
+class ReleaseProfile:
+    terms: dict[str, URIRef]
+    sexual_violence_categories: list[str]
+
+
+def load_profile():
+    path = configured_path("SAFELINE_DIRECT_MAPPING", "config/direct-hds.json")
     with path.open(encoding="utf-8") as source:
-        values = json.load(source)
-    if not isinstance(values, dict) or set(values) != set(ROLES):
-        raise ValueError("HDS mapping must define exactly: " + ", ".join(ROLES))
+        settings = json.load(source)
+
+    if not isinstance(settings, dict) or not isinstance(settings.get("fieldTerms"), dict):
+        raise ValueError("Expected fieldTerms in the release profile")
     terms = {}
-    for role, iri in values.items():
-        terms[role] = absolute_iri(iri, role)
+    for role, value in settings["fieldTerms"].items():
+        terms[role] = absolute_iri(value, role)
     if len(set(terms.values())) != len(terms):
-        raise ValueError("HDS roles must have distinct IRIs")
-    return terms
+        raise ValueError("Each field role must have a distinct IRI")
+
+    categories = settings.get("sexualViolenceCategories")
+    if not isinstance(categories, list):
+        raise ValueError("Expected a list of sexual violence categories")
+    for category in categories:
+        if category not in FORM_FIELDS["violence_type"]["choices"]:
+            raise ValueError(f"Unknown violence category: {category}")
+    return ReleaseProfile(terms, categories)
 
 
-def mapped_graph(path, terms, extra=None):
-    """Resolve role IRIs in an application-owned RDF profile or alignment."""
-    graph = Graph().parse(path, format="turtle")
-    substitutions = {HDS[role]: target for role, target in terms.items() if HDS[role] != target}
-    if extra:
-        substitutions.update(extra)
-    if not substitutions:
-        return graph
-    result = Graph()
-    for triple in graph:
-        result.add(tuple(substitutions.get(term, term) for term in triple))
-    return result
+def load_local_shapes(terms):
+    """Translate the objects of local shape statements to the selected field terms."""
+    path = ROOT / "ontology/safeline-shapes-v1.ttl"
+    template = Graph().parse(path, format="turtle")
+    replacements = {}
+    for role, target in terms.items():
+        default_term = REUSED_PROPERTIES.get(role, HDS[role])
+        replacements[default_term] = target
+
+    shapes = Graph()
+    for subject, predicate, value in template:
+        shapes.add((subject, predicate, replacements.get(value, value)))
+    return shapes
 
 
 def incident_counts_query(terms=None):
     """Render the shipped aggregate with the active role bindings."""
     if terms is None:
-        terms = load_terms()
+        terms = load_profile().terms
     query = (ROOT / "queries/hds-incident-counts.rq").read_text(encoding="utf-8")
     # The shipped PREFIX lines also make the default query usable in a SPARQL console.
     lines = []
     for line in query.splitlines():
         if line.startswith("PREFIX "):
             _, prefix, _ = line.split()
-            if prefix[:-1] in terms:
-                line = f"PREFIX {prefix} {terms[prefix[:-1]].n3()}"
+            role = prefix.removesuffix(":")
+            if role not in terms:
+                raise ValueError(f"Missing release profile term for query: {role}")
+            term = terms[role]
+            line = f"PREFIX {prefix} {term.n3()}"
         lines.append(line)
     return "\n".join(lines) + "\n"
 

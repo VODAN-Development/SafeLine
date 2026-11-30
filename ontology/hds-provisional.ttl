@@ -5,7 +5,7 @@
 @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
 
 <urn:safeline:provisional:model> a owl:Ontology ;
-    owl:versionInfo "0.3" ;
+    owl:versionInfo "0.4" ;
     rdfs:comment "SafeLine working subset transcribed from the HDS/CDM map. Namespace and definitions await confirmation."@en .
 hds:Incident a owl:Class .
 hds:incidentDomain a owl:ObjectProperty ; rdfs:domain hds:Incident ; rdfs:range skos:Concept .
@@ -29,14 +29,11 @@ hds:dateReportRecorded a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:
 hds:incidentDate a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:date .
 hds:violenceType a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
 hds:temporal a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
-hds:description a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:string .
 hds:country a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
 hds:state a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
 hds:town a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
 hds:village a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
 hds:camp a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string .
-hds:lat a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:float .
-hds:long a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:float .
 hds:age a owl:DatatypeProperty ; rdfs:domain hds:Victim ; rdfs:range xsd:integer .
 hds:gender a owl:DatatypeProperty ; rdfs:domain hds:Victim ; rdfs:range xsd:string .
 hds:numberOfPerpetrators a owl:DatatypeProperty ; rdfs:domain hds:Perpetrator ; rdfs:range xsd:integer .
@@ -46,8 +43,7 @@ hds:datePublished a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:ra
 hds:url a owl:DatatypeProperty ; rdfs:domain hds:Publication ; rdfs:range xsd:string .
 
 
-# External properties selected by the direct application profile. The earlier
-# provisional aliases remain declared for compatibility with deployed mappings.
+# External properties selected by the direct application profile.
 <http://schema.org/description> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .
 <http://www.w3.org/2003/01/geo/wgs84_pos#lat> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .
 <http://www.w3.org/2003/01/geo/wgs84_pos#long> a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .

@@ -15,7 +15,7 @@ HDS = Namespace("urn:safeline:provisional:hds:")
 
 class ModelTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES="")
+        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES="")
         config.start()
         self.addCleanup(config.stop)
 
@@ -38,7 +38,7 @@ class ModelTest(unittest.TestCase):
         with TemporaryDirectory() as directory, patch("hds_mapping.ROOT", Path(directory)):
             root = Path(directory)
             (root / ".env").write_text("HDS_MODEL_CACHE_DIR=cache-from-file\n")
-            with patch.dict(os.environ, HDS_TERM_MAPPING=str(DEFAULT_MODEL.parent.parent / "config/hds-terms.json")):
+            with patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(DEFAULT_MODEL.parent.parent / "config/direct-hds.json")):
                 os.environ.pop("HDS_MODEL_CACHE_DIR", None)
                 for cache in ("cache-from-file", "cache-from-process"):
                     if cache == "cache-from-process":

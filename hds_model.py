@@ -9,68 +9,104 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from hds_mapping import HDS, REUSED_PROPERTIES, configured_path, load_terms
+from hds_mapping import REUSED_PROPERTIES, configured_path, load_profile
 from dotenv import dotenv_values
-#OWL: Web Ontology Language. Used to define and instantiate Web ontologies. It provides a rich set of constructs for describing classes, properties, and relationships between entities in a knowledge domain.
-#RDF: Resource Description Framework. A standard model for data interchange on the web. It represents information as triples (subject, predicate, object) and is used to describe relationships between resources.
-#RDFS: RDF Schema. A semantic extension of RDF that provides mechanisms for describing groups of related resources and the relationships between them. It allows for the definition of classes, properties, and hierarchies.
-#SKOS: Simple Knowledge Organization System. A W3C standard for representing knowledge organization systems such as thesauri, classification schemes, and taxonomies. It provides a way to represent concepts, labels, and relationships between concepts in a structured manner.
-#XSD: XML Schema Definition. A language used to define the structure and data types of XML documents. It provides a way to specify the expected format and constraints for XML elements and attributes. 
-from rdflib import Graph, URIRef, OWL, RDF, RDFS, SKOS, XSD
+from rdflib import Graph, OWL, RDF, RDFS, SKOS, XSD
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = PROJECT_ROOT / "ontology" / "hds-provisional.ttl"
 LOGGER = logging.getLogger(__name__)
 
 
-def check_direct_profile(graph, bindings):
-    """Check every configured target against the bundled prototype's field contract."""
-    expected_model = Graph().parse(DEFAULT_MODEL, format="turtle")
-    targets = {HDS[role]: target for role, target in bindings.items()}
-    expected_terms = set()
-    for kind in (OWL.Class, OWL.DatatypeProperty, OWL.ObjectProperty):
-        expected_terms.update(expected_model.subjects(RDF.type, kind))
-    expected_terms.discard(HDS.incidentDomain)
-    if set(targets) != expected_terms or len(targets) != len(bindings):
-        raise ValueError("Direct HDS mapping must cover the complete static release profile")
-    for role, target in bindings.items():
-        prototype = HDS[role]
-        if any(flag.toPython() is True for flag in graph.objects(target, OWL.deprecated)):
-            raise ValueError(f"Deprecated direct HDS term: {target}")
-        reused = REUSED_PROPERTIES.get(role) == target
-        kinds = set(graph.objects(target, RDF.type))
-        if reused:
-            valid_kind = bool(kinds & {RDF.Property, OWL.DatatypeProperty})
-            valid_kind &= kinds.isdisjoint({OWL.ObjectProperty, OWL.Class})
+# These are the entities and values written by the static CSV converter.
+# A property links two entities or carries a literal value such as a date.
+ENTITY_CLASSES = ('Incident', 'Location', 'Victim', 'Perpetrator', 'Publication')
+LINK_PROPERTIES = {
+    "hasLocation": ("Incident", "Location"),
+    "hasVictim": ("Incident", "Victim"),
+    "hasPerpetrator": ("Incident", "Perpetrator"),
+    "hasSource": ("Incident", "Publication"),
+}
+
+VALUE_PROPERTIES = {
+    "victimCount": ("Incident", XSD.integer),
+    "organisationId": ("Incident", XSD.string),
+    "inputBy": ("Incident", XSD.string),
+    "dateReportReceived": ("Incident", XSD.date),
+    "dateReportRecorded": ("Incident", XSD.date),
+    "incidentDate": ("Incident", XSD.date),
+    "violenceType": ("Incident", XSD.string),
+    "temporal": ("Incident", XSD.string),
+    "description": ("Incident", XSD.string),
+    "country": ("Location", XSD.string),
+    "state": ("Location", XSD.string),
+    "town": ("Location", XSD.string),
+    "village": ("Location", XSD.string),
+    "camp": ("Location", XSD.string),
+    "lat": ("Location", XSD.float),
+    "long": ("Location", XSD.float),
+    "age": ("Victim", XSD.integer),
+    "gender": ("Victim", XSD.string),
+    "numberOfPerpetrators": ("Perpetrator", XSD.integer),
+    "affiliation": ("Perpetrator", XSD.string),
+    "publicationType": ("Publication", XSD.string),
+    "datePublished": ("Publication", XSD.date),
+    "url": ("Publication", XSD.string),
+}
+
+
+def check_profile(graph, terms):
+    """Check only the declarations required to publish the static CSV fields."""
+    required = set(ENTITY_CLASSES) | set(LINK_PROPERTIES) | set(VALUE_PROPERTIES)
+    required.update(["incidentDomain", "sexualViolence"])
+    if set(terms) != required:
+        missing = sorted(required - set(terms))
+        unexpected = sorted(set(terms) - required)
+        raise ValueError(f"Invalid profile roles. Missing: {missing}. Unexpected: {unexpected}.")
+
+    # A domain describes the subject of a property. A range describes its value.
+    for role, term in terms.items():
+        for flag in graph.objects(term, OWL.deprecated):
+            if flag.toPython() is True:
+                raise ValueError(f"Deprecated HDS term for {role}: {term}")
+
+        if role in ENTITY_CLASSES:
+            expected_kind = OWL.Class
+        elif role == "sexualViolence":
+            expected_kind = SKOS.Concept
+        elif role in VALUE_PROPERTIES:
+            expected_kind = OWL.DatatypeProperty
         else:
-            valid_kind = set(expected_model.objects(prototype, RDF.type)) <= kinds
-        if not valid_kind:
-            raise ValueError(f"Incompatible direct HDS declaration for {target}")
-        for predicate in (RDFS.domain, RDFS.range):
-            actual = set(graph.objects(target, predicate))
-            if reused and not actual:
+            expected_kind = OWL.ObjectProperty
+
+        declared_kinds = set(graph.objects(term, RDF.type))
+        reused = REUSED_PROPERTIES.get(role) == term
+        if reused:
+            # The external vocabulary may declare a generic RDF property.
+            if OWL.ObjectProperty in declared_kinds or OWL.Class in declared_kinds:
+                raise ValueError(f"Incompatible direct HDS property for {role}")
+            if RDF.Property in declared_kinds:
+                expected_kind = RDF.Property
+        if expected_kind not in declared_kinds:
+            raise ValueError(f"HDS model lacks the required declaration for {role}: {term}")
+
+        if role in ENTITY_CLASSES or role == "sexualViolence":
+            continue
+        if role == "incidentDomain":
+            domain_role = "Incident"
+            value_type = SKOS.Concept
+        elif role in LINK_PROPERTIES:
+            domain_role, range_role = LINK_PROPERTIES[role]
+            value_type = terms[range_role]
+        else:
+            domain_role, value_type = VALUE_PROPERTIES[role]
+
+        for predicate, expected in [(RDFS.domain, terms[domain_role]), (RDFS.range, value_type)]:
+            declared = set(graph.objects(term, predicate))
+            if reused and not declared:
                 continue
-            expected = {targets.get(obj, obj) for obj in expected_model.objects(prototype, predicate)}
-            if expected != actual:
-                raise ValueError(f"Incompatible direct HDS declaration for {target}")
-
-
-def check_profile(graph, terms=None, direct=None):
-    """Check the vocabulary declarations used by the converter and local shapes."""
-    if terms is None:
-        terms = load_terms()
-    for term, kind in ((terms["Incident"], OWL.Class), (terms["sexualViolence"], SKOS.Concept),
-                       (terms["incidentDomain"], OWL.ObjectProperty), (terms["victimCount"], OWL.DatatypeProperty)):
-        if (term, RDF.type, kind) not in graph:
-            raise ValueError(f"HDS model lacks the required declaration for {term}")
-        if any(value.toPython() is True for value in graph.objects(term, OWL.deprecated)):
-            raise ValueError(f"HDS term is deprecated: {term}")
-    for term, expected_range in ((terms["incidentDomain"], SKOS.Concept), (terms["victimCount"], XSD.integer)):
-        for predicate, expected in ((RDFS.domain, terms["Incident"]), (RDFS.range, expected_range)):
-            if set(graph.objects(term, predicate)) != {expected}:
-                raise ValueError(f"Incompatible {predicate} for {term}")
-    if direct is not None:
-        check_direct_profile(graph, direct)
+            if declared != {expected}:
+                raise ValueError(f"Incompatible direct HDS {predicate} for {role}")
     return graph
 
 
@@ -81,14 +117,15 @@ def model_setting(name):
     return value or str(DEFAULT_MODEL)
 
 
-def local_model(path, terms, direct=None):
-    return check_profile(Graph().parse(location=Path(path).resolve().as_uri(), format="turtle"), terms, direct)
+def local_model(path, terms):
+    graph = Graph().parse(Path(path).resolve().as_uri(), format="turtle")
+    return check_profile(graph, terms)
 
 
-def load_hds_model(source=None, *, terms=None, direct=None):
+def load_hds_model(source=None, *, terms=None):
     """Prefer the configured source, then its cache; allow an offline cold start."""
     if terms is None:
-        terms = load_terms()
+        terms = load_profile().terms
     if source is None:
         configured = model_setting("HDS_MODEL_SOURCE")
         source = configured if "://" in configured else PROJECT_ROOT / configured
@@ -96,7 +133,7 @@ def load_hds_model(source=None, *, terms=None, direct=None):
     if not location.lower().startswith("https://"):
         if "://" in location:
             raise ValueError(f"Unsupported model URL scheme: {urlsplit(location).scheme}")
-        return local_model(source, terms, direct)
+        return local_model(source, terms)
 
     directory = configured_path("HDS_MODEL_CACHE_DIR", "instance/hds-models")
     cache = directory / (hashlib.sha256(location.encode()).hexdigest() + ".nt")
@@ -108,18 +145,18 @@ def load_hds_model(source=None, *, terms=None, direct=None):
             except Exception as exc:
                 # RDFLib can raise different parser exceptions for malformed Turtle.
                 raise ValueError("Invalid HDS Turtle document") from exc
-        check_profile(graph, terms, direct)
+        check_profile(graph, terms)
     except (OSError, HTTPException, ValueError) as exc:
         if cache.is_file():
             LOGGER.warning("HDS update rejected (%s); using the last compatible model.", type(exc).__name__)
-            return check_profile(Graph().parse(cache, format="nt"), terms, direct)
+            return check_profile(Graph().parse(cache, format="nt"), terms)
         if isinstance(exc, ValueError):
             raise
         fallback = model_setting("HDS_MODEL_FALLBACK")
         if "://" in fallback:
             raise ValueError("HDS_MODEL_FALLBACK must be a local Turtle file") from exc
         LOGGER.warning("HDS source unavailable and cache empty; checking the local fallback.")
-        return local_model(PROJECT_ROOT / fallback, terms, direct)
+        return local_model(PROJECT_ROOT / fallback, terms)
 
     # N-Triples preserves resolved IRIs when the remote document uses relative terms.
     directory.mkdir(parents=True, exist_ok=True)

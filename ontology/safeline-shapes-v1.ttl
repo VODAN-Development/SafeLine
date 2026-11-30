@@ -1,33 +1,26 @@
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix hds: <urn:safeline:provisional:hds:> .
-@prefix sord: <http://fieldlab2.org/ontology/sord#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
-@prefix schema: <http://schema.org/> .
 
 <urn:safeline:shapes:v1:incident> a sh:NodeShape ;
-    sh:targetClass hds:Incident, sord:SexualViolenceIncident ;
+    sh:targetClass hds:Incident ;
     sh:targetSubjectsOf hds:victimCount, hds:incidentDomain ;
     sh:class hds:Incident ;
     sh:property [ sh:path hds:victimCount ; sh:datatype xsd:integer ; sh:minInclusive 0 ; sh:maxCount 1 ] ;
     sh:property [ sh:path hds:incidentDomain ; sh:in (hds:sexualViolence) ; sh:maxCount 1 ] ;
-    sh:property [ sh:path sord:incidentDate ; sh:datatype xsd:date ; sh:maxCount 1 ] .
+    sh:property [ sh:path hds:incidentDate ; sh:datatype xsd:date ; sh:maxCount 1 ] .
 
 # Optional age in completed years. The upper bound is SafeLine release policy.
 <urn:safeline:quality:v1:age> a sh:PropertyShape ;
-    sh:targetSubjectsOf sord:age ;
-    sh:path sord:age ;
+    sh:targetSubjectsOf hds:age ;
+    sh:path hds:age ;
     sh:datatype xsd:integer ; sh:minInclusive 0 ; sh:maxInclusive 130 ; sh:maxCount 1 ;
     sh:message "Victim age must be a single whole number between 0 and 130 years." .
 
-<urn:safeline:quality:v1:victims> a sh:PropertyShape ;
-    sh:targetSubjectsOf sord:numberOfVictims ;
-    sh:path sord:numberOfVictims ;
-    sh:datatype xsd:integer ; sh:minInclusive 0 ; sh:maxCount 1 .
-
 <urn:safeline:quality:v1:perpetrators> a sh:PropertyShape ;
-    sh:targetSubjectsOf sord:numberOfPerpetrators ;
-    sh:path sord:numberOfPerpetrators ;
+    sh:targetSubjectsOf hds:numberOfPerpetrators ;
+    sh:path hds:numberOfPerpetrators ;
     sh:datatype xsd:integer ; sh:minInclusive 0 ; sh:maxCount 1 .
 
 <urn:safeline:quality:v1:latitude> a sh:PropertyShape ;
@@ -40,15 +33,15 @@
     sh:datatype xsd:float ; sh:minInclusive -180 ; sh:maxInclusive 180 ; sh:maxCount 1 ;
     sh:message "Longitude must be a finite number between -180 and 180 degrees." .
 
-# The existing incident shape already covers sord:incidentDate.
+# The existing incident shape already covers hds:incidentDate.
 <urn:safeline:quality:v1:received> a sh:PropertyShape ;
-    sh:targetSubjectsOf sord:dateReportReceived ; sh:path sord:dateReportReceived ;
+    sh:targetSubjectsOf hds:dateReportReceived ; sh:path hds:dateReportReceived ;
     sh:datatype xsd:date ; sh:maxCount 1 .
 
 <urn:safeline:quality:v1:recorded> a sh:PropertyShape ;
-    sh:targetSubjectsOf sord:dateReportRecorded ; sh:path sord:dateReportRecorded ;
+    sh:targetSubjectsOf hds:dateReportRecorded ; sh:path hds:dateReportRecorded ;
     sh:datatype xsd:date ; sh:maxCount 1 .
 
 <urn:safeline:quality:v1:published> a sh:PropertyShape ;
-    sh:targetSubjectsOf schema:datePublished ; sh:path schema:datePublished ;
+    sh:targetSubjectsOf hds:datePublished ; sh:path hds:datePublished ;
     sh:datatype xsd:date ; sh:maxCount 1 .
