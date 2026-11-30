@@ -123,11 +123,12 @@ class PipelineTest(unittest.TestCase):
                         validated_graph(self.csv)
 
     def test_release_choices(self):
-        from schema import SCHEMA as fields
+        from input_schema import current_input_schema
+        fields = current_input_schema()["properties"]
 
         for field, predicate in [("violence_type", HDS.violenceType),
                                  ("incident_time_range", HDS.temporal), ("victim_gender", HDS.gender)]:
-            for value in ["", *fields[field]["choices"]]:
+            for value in ["", *fields[field]["enum"]]:
                 with self.subTest(field=field, value=value):
                     self.csv.write_text(f"incident_id,{field}\nTEST, {value} \n")
                     graph = validated_graph(self.csv)

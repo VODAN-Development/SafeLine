@@ -32,7 +32,17 @@ Set FUSEKI_ADMIN_USER and FUSEKI_ADMIN_PASSWORD for your server. The bundled Doc
 
 HDS_MODEL_SOURCE selects a local Turtle file or raw HTTPS Git URL. A compatible remote revision is cached per URL. If the source is unreachable the converter checks the cache, then the local HDS_MODEL_FALLBACK on a cold start. An invalid remote model with no compatible cache blocks publication. Pin the Git revision to reproduce a release.
 
-SAFELINE_DIRECT_MAPPING selects the application profile. HDS_SHARED_SHAPES optionally selects a reviewed, matching local Turtle file. The form and local quality rules are owned by SafeLine. The official HDS release and reviewed SHACL bundle will inform future generation of the input schema. See .env.example for defaults.
+SAFELINE_DIRECT_MAPPING selects the application profile. HDS_SHARED_SHAPES optionally selects a reviewed, matching local Turtle file. The form and local quality rules are owned by SafeLine. SafeLine can generate an input schema using the provisional or official vocabulary. See .env.example for defaults.
+
+## Generate the input schema
+
+Run `python input_schema.py --output safeline-input.schema.json` to export JSON Schema (Draft 2020-12). Omit --output to print it. The application derives the schema from the configured Turtle and SHACL when handling a submission or release. The existing HTML and its CSV header order remain static. The schema describes a normalized record, with absent optional cells omitted; the reporting form also supplies defaults and requires an incident date.
+
+SafeLine selects the incident and four linked entity classes. Its 23 historical value columns have local names. Additional declared OWL datatype properties with one selected class as their domain appear under their full IRI, which can also serve as a header in an imported release CSV. The static HTML cannot collect these extra values. A required extra value must come from the release source or a future form update. Class links, the incident identifier and the conditional domain assignment are SafeLine conventions.
+
+Turtle ranges and SHACL datatypes must agree. Supported scalar types are string, integer, float, boolean, date and timezone-qualified date-time. The generator combines applicable property shapes with direct paths, class targets (including attached property shapes) and targets on subjects that already have the property. It derives required fields for class-targeted minimum counts, enum intersections, inclusive bounds and length limits. One flat cell holds one value. More than one required value, an incompatible datatype or a complex path on a selected class blocks generation. RDF-only constraints, including node-level relations, are evaluated by pySHACL before publication. A JSON Schema pass alone does not authorize release.
+
+The local profile contains a namespace, optional per-role IRI overrides and the domain category rule. The ontology and SHACL carry field semantics. To try a change, edit a local model or shared-shape snapshot and rerun the generator. Avoid editing exported schemas by hand.
 
 ## Verification
 

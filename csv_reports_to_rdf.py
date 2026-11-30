@@ -1,177 +1,112 @@
 import csv
 import math
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
 from pyshacl import validate
-from schema import SCHEMA as FORM_FIELDS
-from hds_mapping import GEO, SCHEMA, configured_path, load_profile, load_local_shapes
+from input_schema import generate_schema, load_shapes
+from hds_mapping import ENTITY_LINKS, GEO, SCHEMA, load_profile
 from hds_model import load_hds_model
 from rdflib import Graph, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
 
 
-def optional_integer(value):
-    if value in (None, "", "None"):
+def field_literal(column, value, definition):
+    """Convert a CSV cell to the datatype selected by the model."""
+    if definition.get("enum") is not None:
+        if definition["type"] == "string":
+            value = value.strip()
+            if not value:
+                return None
+            if value not in definition["enum"]:
+                raise ReleaseValidationError(f"{column} must be one of the configured choices.")
+    if column == "incident_time_range" and value == "Unknown":
         return None
-    try:
-        number = Decimal(value)
-    except InvalidOperation as exc:
-        raise ValueError("Invalid integer field") from exc
-    if not number.is_finite() or number != number.to_integral_value() or number < 0:
-        raise ValueError("Expected a nonnegative whole number")
-    return Literal(int(number), datatype=XSD.integer)
+    if definition["type"] == "boolean":
+        if value in ("true", "1"):
+            return Literal(True)
+        if value in ("false", "0"):
+            return Literal(False)
+        raise ReleaseValidationError(f"{column} must be a boolean.")
+    if definition.get("format") == "date-time":
+        try:
+            timestamp = datetime.fromisoformat(value)
+            if timestamp.tzinfo is None or "T" not in value:
+                raise ValueError
+        except ValueError:
+            raise ReleaseValidationError(f"{column} must be an ISO timestamp with a timezone.") from None
+        return Literal(timestamp)
+    if definition.get("format") == "date":
+        try:
+            day = date.fromisoformat(value)
+            if day.isoformat() != value:
+                raise ValueError
+        except ValueError:
+            raise ReleaseValidationError(f"{column} must be a valid calendar date in YYYY-MM-DD format.") from None
+        return Literal(day)
+    if definition["type"] == "integer":
+        try:
+            number = Decimal(value)
+            if not number.is_finite() or number != number.to_integral_value():
+                raise ValueError
+        except (ValueError, InvalidOperation):
+            raise ReleaseValidationError(f"{column} must be a whole number.") from None
+        return Literal(int(number), datatype=XSD.integer)
+    if definition["type"] == "number":
+        try:
+            if not math.isfinite(float(value)):
+                raise ValueError
+        except ValueError:
+            raise ReleaseValidationError(f"{column.capitalize()} must be a finite number.") from None
+        return Literal(value, datatype=XSD.float)
+    return Literal(value)
 
 
-def optional_choice(row, field):
-    value = (row.get(field) or "").strip()
-    if value and value not in FORM_FIELDS[field]["choices"]:
-        raise ReleaseValidationError(f"{field} must be one of the configured SafeLine choices.")
-    return value
-
-
-def add_date(graph, subject, predicate, row, field):
-    value = row.get(field)
-    if not value:
-        return
-    try:
-        parsed = date.fromisoformat(value)
-    except ValueError:
-        parsed = None
-    if parsed is None or parsed.isoformat() != value:
-        raise ReleaseValidationError(f"{field} must be a valid calendar date in YYYY-MM-DD format.")
-    graph.add((subject, predicate, Literal(parsed)))
-
-
-def csv_to_hds_graph(csv_file, profile):
-    """Write each CSV row as statements about its incident and related entities."""
-    seen = set()
+def csv_to_hds_graph(csv_file, profile, schema):
     graph = Graph()
-    terms = profile.terms
     graph.bind("schema", SCHEMA)
     graph.bind("geo", GEO)
-
-    with open(csv_file, newline="", encoding="utf-8-sig") as f:
-        reader = csv.DictReader(f)
-
+    seen = set()
+    prefixes = {"Location": "location_", "Victim": "victim_", "Perpetrator": "perp_", "Publication": "publication_"}
+    with open(csv_file, newline="", encoding="utf-8-sig") as source:
+        reader = csv.DictReader(source)
         if not reader.fieldnames or "incident_id" not in reader.fieldnames:
             raise ValueError("Missing incident_id column")
         for row in reader:
-            incident_id = row.get("incident_id")
-            if not incident_id or not incident_id.strip() or incident_id in seen:
+            identifier = row.get("incident_id")
+            if not identifier or not identifier.strip() or identifier in seen:
                 raise ValueError(f"Missing or duplicate incident ID on CSV line {reader.line_num}")
-            seen.add(incident_id)
-            incident_id = quote(incident_id, safe="")
-            if incident_id.startswith(("location_", "victim_", "perp_", "publication_")):
+            seen.add(identifier)
+            identifier = quote(identifier, safe="")
+            if identifier.startswith(tuple(prefixes.values())):
                 raise ValueError("Incident ID conflicts with the related entity namespace")
+            incident = URIRef(BASE + identifier)
+            subjects = {profile.terms["Incident"]: incident}
+            graph.add((incident, RDF.type, profile.terms["Incident"]))
+            for entity, link in ENTITY_LINKS.items():
+                subject = URIRef(BASE + prefixes[entity] + identifier)
+                subjects[profile.terms[entity]] = subject
+                graph.add((incident, profile.terms[link], subject))
+                graph.add((subject, RDF.type, profile.terms[entity]))
 
-            # -------------------------
-            # URIs for this incident
-            # -------------------------
-            incident_uri = URIRef(BASE + incident_id)
-            location_uri = URIRef(BASE + "location_"   + incident_id)
-            victim_uri = URIRef(BASE + "victim_"     + incident_id)
-            perpetrator_uri = URIRef(BASE + "perp_"       + incident_id)
-            publication_uri = URIRef(BASE + "publication_" + incident_id)
-
-            # -------------------------
-            # INCIDENT
-            # -------------------------
-            # RDF.type records what an entity is. Other properties link it to values or related entities.
-            category = optional_choice(row, "violence_type")
-            count = optional_integer(row.get("num_victims"))
-            if count is not None:
-                graph.add((incident_uri, terms["victimCount"], count))
-            graph.add((incident_uri, RDF.type, terms["Incident"]))
-
-            if row.get("org_id"):
-                graph.add((incident_uri, terms["organisationId"], Literal(row["org_id"])))
-            if row.get("input_by"):
-                graph.add((incident_uri, terms["inputBy"], Literal(row["input_by"])))
-            add_date(graph, incident_uri, terms["dateReportReceived"], row, "date_received")
-            add_date(graph, incident_uri, terms["dateReportRecorded"], row, "date_recorded")
-            
-            add_date(graph, incident_uri, terms["incidentDate"], row, "incident_date")
-            
-            # Map the configured time-of-day category
-            time_range = optional_choice(row, "incident_time_range")
-            if time_range and time_range != "Unknown":
-                graph.add((incident_uri, terms["temporal"], Literal(time_range)))
-                
-            if category in profile.sexual_violence_categories:
-                graph.add((incident_uri, terms["incidentDomain"], terms["sexualViolence"]))
-            if category:
-                graph.add((incident_uri, terms["violenceType"], Literal(category)))
-            if row.get("short_desc"):
-                graph.add((incident_uri, terms["description"], Literal(row["short_desc"])))
-
-            # -------------------------
-            # LOCATION
-            # -------------------------
-            graph.add((incident_uri, terms["hasLocation"], location_uri))
-            graph.add((location_uri, RDF.type, terms["Location"]))
-
-            if row.get("country"):
-                graph.add((location_uri, terms["country"], Literal(row["country"])))
-            if row.get("state"):
-                graph.add((location_uri, terms["state"], Literal(row["state"])))
-            if row.get("town"):
-                graph.add((location_uri, terms["town"], Literal(row["town"])))
-            if row.get("village"):
-                graph.add((location_uri, terms["village"], Literal(row["village"])))
-            if row.get("camp"):
-                graph.add((location_uri, terms["camp"], Literal(row["camp"])))
-                
-            # Standards-Aligned GEO Mapping
-            for field, predicate in (("latitude", terms["lat"]), ("longitude", terms["long"])):
-                value = row.get(field)
-                if value in (None, "", "None"):
+            for column, definition in schema["properties"].items():
+                if column == "incident_id":
                     continue
-                try:
-                    number = float(value)
-                    if not math.isfinite(number):
-                        raise ValueError
-                except ValueError:
-                    raise ReleaseValidationError(f"{field.capitalize()} must be a finite number.") from None
-                graph.add((location_uri, predicate, Literal(value, datatype=XSD.float)))
-
-            # -------------------------
-            # VICTIM
-            # -------------------------
-            graph.add((incident_uri, terms["hasVictim"], victim_uri))
-            graph.add((victim_uri, RDF.type, terms["Victim"]))
-
-            if row.get("victim_age") and row["victim_age"] != "None":
-                graph.add((victim_uri, terms["age"], optional_integer(row["victim_age"])))
-            gender = optional_choice(row, "victim_gender")
-            if gender:
-                graph.add((victim_uri, terms["gender"], Literal(gender)))
-
-            # -------------------------
-            # PERPETRATOR
-            # -------------------------
-            graph.add((incident_uri, terms["hasPerpetrator"], perpetrator_uri))
-            graph.add((perpetrator_uri, RDF.type, terms["Perpetrator"]))
-
-            if row.get("num_perpetrators") and row["num_perpetrators"] != "None":
-                graph.add((perpetrator_uri, terms["numberOfPerpetrators"], optional_integer(row["num_perpetrators"])))
-            if row.get("perp_affiliation"):
-                graph.add((perpetrator_uri, terms["affiliation"], Literal(row["perp_affiliation"])))
-
-            # -------------------------
-            # PUBLICATION
-            # -------------------------
-            graph.add((incident_uri, terms["hasSource"], publication_uri))
-            graph.add((publication_uri, RDF.type, terms["Publication"]))
-
-            if row.get("pub_type"):
-                graph.add((publication_uri, terms["publicationType"], Literal(row["pub_type"])))
-            add_date(graph, publication_uri, terms["datePublished"], row, "pub_date")
-            if row.get("pub_link"):
-                graph.add((publication_uri, terms["url"], Literal(row["pub_link"])))
-
+                value = row.get(column)
+                if value is None or value == "":
+                    continue
+                if value == "None" and definition["type"] in ("integer", "number"):
+                    continue
+                literal = field_literal(column, value, definition)
+                if literal is None:
+                    continue
+                entity = URIRef(definition["x-rdf-class"])
+                predicate = URIRef(definition["x-rdf-property"])
+                graph.add((subjects[entity], predicate, literal))
+                if column == "violence_type" and str(literal) in profile.sexual_violence_categories:
+                    graph.add((incident, profile.terms["incidentDomain"], profile.terms["sexualViolence"]))
     return graph
 
 
@@ -186,17 +121,17 @@ class ReleaseValidationError(ValueError):
 def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     """Check the vocabulary, convert the CSV, then validate before any caller writes."""
     profile = load_profile()
-    model = load_hds_model(model_source, terms=profile.terms)
-    graph = csv_to_hds_graph(csv_file, profile)
+    shapes, shared_shapes = load_shapes(profile.terms)
+    combined = shapes + shared_shapes
+    model = load_hds_model(model_source, terms=profile.terms, shapes=combined)
+    schema = generate_schema(model, combined, profile.terms)
+    graph = csv_to_hds_graph(csv_file, profile, schema)
     # Prefixes make exported Turtle readable without copying the ontology into the release.
     for prefix, namespace in model.namespaces():
         graph.bind(prefix, namespace)
     if not graph:
         raise ValueError("Empty release")
-    shapes = load_local_shapes(profile.terms)
-    shared_path = configured_path("HDS_SHARED_SHAPES")
-    if shared_path:
-        shared_shapes = Graph().parse(shared_path, format="turtle")
+    if shared_shapes:
         conforms, _, _ = validate(graph, shacl_graph=shared_shapes, inference="none")
         if not conforms:
             raise ReleaseValidationError("Release failed shared HDS SHACL validation.")

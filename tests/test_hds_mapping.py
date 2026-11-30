@@ -27,7 +27,7 @@ class MappingTest(unittest.TestCase):
         self.values = {"Incident": "urn:example:events:Report", "victimCount": "urn:metrics:people",
                        "incidentDomain": "urn:example:category", "sexualViolence": "urn:codes:SV"}
         self.profile = json.loads((ROOT / "config/direct-hds.json").read_text())
-        self.profile["fieldTerms"].update(self.values)
+        self.profile["termOverrides"].update(self.values)
         self.mapping.write_text(json.dumps(self.profile))
         # Rename the four core terms in a complete model, including property domains.
         original = Graph().parse(ROOT / "ontology/hds-provisional.ttl")
@@ -84,7 +84,7 @@ class MappingTest(unittest.TestCase):
                         {"victimCount": self.values["Incident"]}, {"extra": "urn:unused"}):
             with self.subTest(changes=changes):
                 profile = self.profile.copy()
-                profile["fieldTerms"] = self.profile["fieldTerms"] | changes
+                profile["termOverrides"] = self.profile["termOverrides"] | changes
                 self.mapping.write_text(json.dumps(profile))
                 with self.assertRaises(ValueError):
                     validated_graph(self.csv)
@@ -96,9 +96,9 @@ class MappingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Deprecated HDS term for age"):
             validated_graph(self.csv)
 
-        del self.profile["fieldTerms"]["age"]
+        self.profile["termOverrides"]["age"] = "urn:undeclared:age"
         self.mapping.write_text(json.dumps(self.profile))
-        with self.assertRaisesRegex(ValueError, "Missing: .*age"):
+        with self.assertRaisesRegex(ValueError, "required declaration for age"):
             validated_graph(self.csv)
 
     def test_cached_model_must_match_current_mapping(self):
@@ -108,7 +108,7 @@ class MappingTest(unittest.TestCase):
         with patch.dict(os.environ, HDS_MODEL_CACHE_DIR=str(self.model.parent)):
             with patch("hds_model.urlopen", return_value=payload):
                 load_hds_model(url)
-            self.profile["fieldTerms"]["victimCount"] = "urn:metrics:updated"
+            self.profile["termOverrides"]["victimCount"] = "urn:metrics:updated"
             self.mapping.write_text(json.dumps(self.profile))
             with patch("hds_model.urlopen", side_effect=TimeoutError):
                 with self.assertRaisesRegex(ValueError, "required declaration"):

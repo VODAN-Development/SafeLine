@@ -45,3 +45,13 @@
 <urn:safeline:quality:v1:published> a sh:PropertyShape ;
     sh:targetSubjectsOf hds:datePublished ; sh:path hds:datePublished ;
     sh:datatype xsd:date ; sh:maxCount 1 .
+
+# The static form's controlled values and the local use of schema:description.
+<urn:safeline:quality:v1:violenceType> sh:targetClass hds:Incident ;
+    sh:path hds:violenceType ; sh:in ("Rape" "Sexual Assault" "Physical Harassment" "Verbal Harassment" "Domestic Violence" "Other") .
+<urn:safeline:quality:v1:timeRange> sh:targetClass hds:Incident ;
+    sh:path hds:temporal ; sh:in ("Morning" "Afternoon" "Evening" "Night" "Unknown") .
+<urn:safeline:quality:v1:gender> sh:targetClass hds:Victim ;
+    sh:path hds:gender ; sh:in ("Female" "Male" "Non-binary" "Unknown") .
+<urn:safeline:quality:v1:description> sh:targetClass hds:Incident ;
+    sh:path <http://schema.org/description> ; sh:datatype xsd:string .

@@ -7,7 +7,7 @@ import os
 import requests
 from requests.auth import HTTPBasicAuth
 from dotenv import load_dotenv
-from schema import SCHEMA, validate_and_transform
+from schema import CSV_HEADERS, validate_and_transform
 
 # Load environment variables from .env
 load_dotenv()
@@ -28,7 +28,6 @@ app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY")
 
 CSV_FILE = "reports.csv"
-CSV_HEADERS = list(SCHEMA.keys())
 
 # Create CSV with schema-driven headers if it does not exist
 if not os.path.exists(CSV_FILE):
@@ -97,7 +96,11 @@ def submit():
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
     # Schema-driven validation and transformation
-    validated, errors = validate_and_transform(request.form)
+    try:
+        validated, errors = validate_and_transform(request.form)
+    except Exception:
+        app.logger.exception("Could not validate the form against the input model")
+        return jsonify(success=False, message="Input model or shapes unavailable."), 422
 
     if errors:
         return jsonify({"success": False, "message": "Validation failed", "errors": errors}), 400

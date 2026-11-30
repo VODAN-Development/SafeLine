@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "incident_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "org_id": {
+      "x-rdf-property": "urn:safeline:provisional:hds:organisationId",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string"
+    },
+    "input_by": {
+      "x-rdf-property": "urn:safeline:provisional:hds:inputBy",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string"
+    },
+    "date_received": {
+      "x-rdf-property": "urn:safeline:provisional:hds:dateReportReceived",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string",
+      "format": "date"
+    },
+    "date_recorded": {
+      "x-rdf-property": "urn:safeline:provisional:hds:dateReportRecorded",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string",
+      "format": "date"
+    },
+    "country": {
+      "x-rdf-property": "urn:safeline:provisional:hds:country",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "type": "string"
+    },
+    "state": {
+      "x-rdf-property": "urn:safeline:provisional:hds:state",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "type": "string"
+    },
+    "town": {
+      "x-rdf-property": "urn:safeline:provisional:hds:town",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "type": "string"
+    },
+    "village": {
+      "x-rdf-property": "urn:safeline:provisional:hds:village",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "type": "string"
+    },
+    "camp": {
+      "x-rdf-property": "urn:safeline:provisional:hds:camp",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "type": "string"
+    },
+    "latitude": {
+      "x-rdf-property": "http://www.w3.org/2003/01/geo/wgs84_pos#lat",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "minimum": -90,
+      "maximum": 90,
+      "type": "number"
+    },
+    "longitude": {
+      "x-rdf-property": "http://www.w3.org/2003/01/geo/wgs84_pos#long",
+      "x-rdf-class": "urn:safeline:provisional:hds:Location",
+      "minimum": -180,
+      "maximum": 180,
+      "type": "number"
+    },
+    "incident_date": {
+      "x-rdf-property": "urn:safeline:provisional:hds:incidentDate",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string",
+      "format": "date"
+    },
+    "incident_time_range": {
+      "x-rdf-property": "urn:safeline:provisional:hds:temporal",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string",
+      "enum": [
+        "Afternoon",
+        "Evening",
+        "Morning",
+        "Night",
+        "Unknown"
+      ]
+    },
+    "violence_type": {
+      "x-rdf-property": "urn:safeline:provisional:hds:violenceType",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string",
+      "enum": [
+        "Domestic Violence",
+        "Other",
+        "Physical Harassment",
+        "Rape",
+        "Sexual Assault",
+        "Verbal Harassment"
+      ]
+    },
+    "short_desc": {
+      "x-rdf-property": "http://schema.org/description",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "type": "string"
+    },
+    "num_victims": {
+      "x-rdf-property": "urn:safeline:provisional:hds:victimCount",
+      "x-rdf-class": "urn:safeline:provisional:hds:Incident",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "victim_age": {
+      "x-rdf-property": "urn:safeline:provisional:hds:age",
+      "x-rdf-class": "urn:safeline:provisional:hds:Victim",
+      "minimum": 0,
+      "maximum": 130,
+      "type": "integer"
+    },
+    "victim_gender": {
+      "x-rdf-property": "urn:safeline:provisional:hds:gender",
+      "x-rdf-class": "urn:safeline:provisional:hds:Victim",
+      "type": "string",
+      "enum": [
+        "Female",
+        "Male",
+        "Non-binary",
+        "Unknown"
+      ]
+    },
+    "num_perpetrators": {
+      "x-rdf-property": "urn:safeline:provisional:hds:numberOfPerpetrators",
+      "x-rdf-class": "urn:safeline:provisional:hds:Perpetrator",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "perp_affiliation": {
+      "x-rdf-property": "urn:safeline:provisional:hds:affiliation",
+      "x-rdf-class": "urn:safeline:provisional:hds:Perpetrator",
+      "type": "string"
+    },
+    "pub_type": {
+      "x-rdf-property": "urn:safeline:provisional:hds:publicationType",
+      "x-rdf-class": "urn:safeline:provisional:hds:Publication",
+      "type": "string"
+    },
+    "pub_date": {
+      "x-rdf-property": "urn:safeline:provisional:hds:datePublished",
+      "x-rdf-class": "urn:safeline:provisional:hds:Publication",
+      "type": "string",
+      "format": "date"
+    },
+    "pub_link": {
+      "x-rdf-property": "urn:safeline:provisional:hds:url",
+      "x-rdf-class": "urn:safeline:provisional:hds:Publication",
+      "type": "string"
+    }
+  },
+  "required": [
+    "incident_id"
+  ],
+  "additionalProperties": false
+}

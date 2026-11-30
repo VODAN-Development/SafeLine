@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 
-from schema import SCHEMA as FORM_FIELDS
 from dotenv import dotenv_values
 from rdflib import Graph, Namespace, URIRef
 
@@ -15,6 +14,41 @@ SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
 REUSED_PROPERTIES = {"description": SCHEMA.description, "lat": GEO.lat, "long": GEO.long}
+
+
+# SafeLine owns the flat CSV column names and the entities that receive their values.
+CSV_FIELDS = {
+    "org_id": ("Incident", "organisationId"),
+    "input_by": ("Incident", "inputBy"),
+    "date_received": ("Incident", "dateReportReceived"),
+    "date_recorded": ("Incident", "dateReportRecorded"),
+    "country": ("Location", "country"),
+    "state": ("Location", "state"),
+    "town": ("Location", "town"),
+    "village": ("Location", "village"),
+    "camp": ("Location", "camp"),
+    "latitude": ("Location", "lat"),
+    "longitude": ("Location", "long"),
+    "incident_date": ("Incident", "incidentDate"),
+    "incident_time_range": ("Incident", "temporal"),
+    "violence_type": ("Incident", "violenceType"),
+    "short_desc": ("Incident", "description"),
+    "num_victims": ("Incident", "victimCount"),
+    "victim_age": ("Victim", "age"),
+    "victim_gender": ("Victim", "gender"),
+    "num_perpetrators": ("Perpetrator", "numberOfPerpetrators"),
+    "perp_affiliation": ("Perpetrator", "affiliation"),
+    "pub_type": ("Publication", "publicationType"),
+    "pub_date": ("Publication", "datePublished"),
+    "pub_link": ("Publication", "url"),
+}
+
+ENTITY_LINKS = {
+    "Location": "hasLocation",
+    "Victim": "hasVictim",
+    "Perpetrator": "hasPerpetrator",
+    "Publication": "hasSource",
+}
 
 
 def configured_value(name, default=None):
@@ -46,26 +80,35 @@ def load_profile():
     with path.open(encoding="utf-8") as source:
         settings = json.load(source)
 
-    if not isinstance(settings, dict) or not isinstance(settings.get("fieldTerms"), dict):
-        raise ValueError("Expected fieldTerms in the release profile")
+    if not isinstance(settings, dict):
+        raise ValueError("Expected a release profile object")
+    namespace = absolute_iri(settings.get("namespace"), "namespace")
+    roles = {"Incident", "incidentDomain", "sexualViolence"}
+    roles.update(ENTITY_LINKS)
+    roles.update(ENTITY_LINKS.values())
+    for owner, role in CSV_FIELDS.values():
+        roles.add(role)
+    overrides = settings.get("termOverrides", {})
+    if not isinstance(overrides, dict) or set(overrides) - roles:
+        raise ValueError("Unknown or invalid term override")
     terms = {}
-    for role, value in settings["fieldTerms"].items():
-        terms[role] = absolute_iri(value, role)
+    for role in sorted(roles):
+        iri = REUSED_PROPERTIES.get(role, str(namespace) + role)
+        if role in overrides:
+            iri = overrides[role]
+        terms[role] = absolute_iri(iri, role)
     if len(set(terms.values())) != len(terms):
         raise ValueError("Each field role must have a distinct IRI")
 
     categories = settings.get("sexualViolenceCategories")
     if not isinstance(categories, list):
         raise ValueError("Expected a list of sexual violence categories")
-    for category in categories:
-        if category not in FORM_FIELDS["violence_type"]["choices"]:
-            raise ValueError(f"Unknown violence category: {category}")
     return ReleaseProfile(terms, categories)
 
 
 def load_local_shapes(terms):
     """Translate the objects of local shape statements to the selected field terms."""
-    path = ROOT / "ontology/safeline-shapes-v1.ttl"
+    path = Path(__file__).with_name("ontology") / "safeline-shapes-v1.ttl"
     template = Graph().parse(path, format="turtle")
     replacements = {}
     for role, target in terms.items():

@@ -11,7 +11,7 @@ from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef, XSD
 import app as web
 from csv_reports_to_rdf import convert, validated_graph
 from hds_mapping import GEO, ROOT, incident_counts_query
-from schema import SCHEMA
+from schema import CSV_HEADERS
 
 
 class DirectHDSTest(unittest.TestCase):
@@ -26,7 +26,7 @@ class DirectHDSTest(unittest.TestCase):
         self.addCleanup(self.settings.stop)
 
     def write(self, **changes):
-        values = {field: f"test-{field}" for field in SCHEMA}
+        values = {field: f"test-{field}" for field in CSV_HEADERS}
         values.update(incident_id="TEST", incident_time_range="Night", violence_type="Sexual Assault",
                       victim_gender="Unknown", latitude="23", longitude="12", victim_age="35",
                       num_victims="2", num_perpetrators="1")
@@ -35,7 +35,7 @@ class DirectHDSTest(unittest.TestCase):
                 values[field] = "2024-02-29"
         values.update(changes)
         with self.csv.open("w", newline="", encoding="utf-8") as out:
-            writer = csv.DictWriter(out, fieldnames=SCHEMA)
+            writer = csv.DictWriter(out, fieldnames=CSV_HEADERS)
             writer.writeheader()
             writer.writerow(values)
 
@@ -90,17 +90,17 @@ class DirectHDSTest(unittest.TestCase):
         mapping = self.csv.with_suffix(".json")
         targets = json.loads((ROOT / "config/direct-hds.json").read_text())
         age_key = "age"
-        targets["fieldTerms"][age_key] = "urn:example:ageInYears"
+        targets["termOverrides"][age_key] = "urn:example:ageInYears"
         mapping.write_text(json.dumps(targets))
         model = (ROOT / "ontology/hds-provisional.ttl").read_text().replace("hds:age ", "<urn:example:ageInYears> ")
         path.write_text(model)
         with patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(mapping), HDS_MODEL_SOURCE=str(path)):
-            self.assertIn((None, URIRef(targets["fieldTerms"][age_key]), Literal(35)), validated_graph(self.csv))
+            self.assertIn((None, URIRef(targets["termOverrides"][age_key]), Literal(35)), validated_graph(self.csv))
             self.write(victim_age="131")
             with self.assertRaisesRegex(ValueError, "Victim age"):
                 validated_graph(self.csv)
             graph = Graph().parse(path)
-            graph.set((URIRef(targets["fieldTerms"][age_key]), RDFS.range, XSD.string))
+            graph.set((URIRef(targets["termOverrides"][age_key]), RDFS.range, XSD.string))
             graph.serialize(path, format="turtle")
             with self.assertRaisesRegex(ValueError, "Incompatible direct HDS"):
                 validated_graph(self.csv)
