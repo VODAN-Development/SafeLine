@@ -1,4 +1,5 @@
 """Run manually against an existing local test repository with synthetic data."""
+import argparse
 import csv
 import os
 import sys
@@ -6,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from hds_mapping import incident_counts_query
@@ -14,7 +15,7 @@ import app as web
 import requests
 
 
-def main():
+def main(disposable_graph=None):
     if urlsplit(web.AG_BASE_URL or "").hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise SystemExit("Set AG_BASE_URL to the local test server.")
     if not all([web.AG_REPO, web.AG_USER, web.AG_PASSWORD]):
@@ -23,7 +24,7 @@ def main():
     if not __debug__:
         raise SystemExit("Run without Python optimization to enable the acceptance checks.")
     auth = (web.AG_USER, web.AG_PASSWORD)
-    target = "urn:safeline:test:" + uuid4().hex
+    target = disposable_graph or "urn:safeline:test:" + uuid4().hex
     other = target + ":other"
 
     def query(sparql, results=False):
@@ -69,9 +70,17 @@ def main():
                 print(f"HTTP {response.status_code}; incidents=1, victims={expected}", flush=True)
             assert query(f"ASK {{ GRAPH <{other}> {{ <{other}> a <{other}> }} }}", True)["boolean"]
         finally:
-            query(f"DROP SILENT GRAPH <{target}>; DROP SILENT GRAPH <{other}>")
+            # The disposable runner checks these same graphs again after restart.
+            if disposable_graph is None:
+                query(f"DROP SILENT GRAPH <{target}>; DROP SILENT GRAPH <{other}>")
     print("Local AllegroGraph release checks passed.")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--disposable-run", type=UUID)
+    args = parser.parse_args()
+    if args.disposable_run:
+        main("urn:safeline:test:" + args.disposable_run.hex)
+    else:
+        main()

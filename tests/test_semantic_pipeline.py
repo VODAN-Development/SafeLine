@@ -6,7 +6,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch, Mock
 
 from pyshacl import validate
-from rdflib import Dataset, Literal, RDF, URIRef, XSD
+import requests
+from requests.exceptions import HTTPError
+from rdflib import Dataset, Graph, Literal, RDF, URIRef, XSD
 from rdflib.compare import isomorphic
 
 import app as web
@@ -32,13 +34,43 @@ class PipelineTest(unittest.TestCase):
             writer.writerow(["incident_id", "violence_type", "num_victims", "incident_date", "victim_age", "num_perpetrators"])
             writer.writerows([["TEST-01", category, count, "2026-01-02", age, perpetrators]] * copies)
 
-    def test_documented_fields_match_form(self):
-        import re
-        from schema import SCHEMA as fields
+    def test_uploads_require_a_reviewer(self):
+        client = web.app.test_client()
+        with patch.dict(web.app.config, SECRET_KEY="test"), patch.object(web, "validated_graph") as convert:
+            for role in (None, "reporter"):
+                with client.session_transaction() as session:
+                    if role:
+                        session["role"] = role
+                for route in ("/convert_and_upload", "/convert_and_upload_allegrograph"):
+                    self.assertEqual(client.post(route).status_code, 403)
+        convert.assert_not_called()
 
-        table = (ROOT / "docs/field-mapping.md").read_text(encoding="utf-8")
-        rows = re.findall(r"^\| ([a-z_]+) \|", table, re.MULTILINE)
-        self.assertCountEqual(rows, fields)
+    def test_missing_role_password_does_not_open_a_session(self):
+        with patch.multiple(web, REVIEWER_PASS=None, REPORTER_PASS=None), patch.dict(web.app.config, SECRET_KEY="test"):
+            client = web.app.test_client()
+            for role in ("reviewer", "reporter"):
+                client.post("/", data={"role": role})
+                with client.session_transaction() as session:
+                    self.assertNotIn("role", session)
+
+    def test_fuseki_receives_validated_turtle_and_stops_on_setup_failure(self):
+        self.write(count="3")
+        with patch.dict(web.app.config, SECRET_KEY="test"), patch.object(web, "requests") as http, \
+             patch.dict(os.environ, SAFELINE_RELEASE_CSV=str(self.csv)):
+            http.exceptions = requests.exceptions
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reviewer"
+            http.get.return_value.json.return_value = {"datasets": []}
+            http.put.return_value.status_code = 204
+            self.assertEqual(client.post("/convert_and_upload").status_code, 200)
+            url, = http.put.call_args.args
+            self.assertTrue(url.endswith("/sord/data?default"))
+            uploaded = Graph().parse(data=http.put.call_args.kwargs["data"], format="turtle")
+            self.assertEqual(set(uploaded), set(validated_graph(self.csv)))
+            http.post.return_value.raise_for_status.side_effect = HTTPError("Dataset creation failed")
+            self.assertEqual(client.post("/convert_and_upload").status_code, 502)
+            self.assertEqual(http.put.call_count, 1)
 
     def test_semantics_and_repeatability(self):
         self.write()

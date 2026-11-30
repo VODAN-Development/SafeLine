@@ -4,11 +4,11 @@ services:
     image: stain/jena-fuseki:latest
     container_name: fieldlab7-fuseki
     ports:
-      - "${PORT:-3030}:3030"
+      - "127.0.0.1:${PORT:-3030}:3030"
     environment:
       - FUSEKI_DATASET_1=sord
       - FUSEKI_DATASET_1_RW=sord
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
+      - ADMIN_PASSWORD=${FUSEKI_ADMIN_PASSWORD:?Set FUSEKI_ADMIN_PASSWORD in .env}
     volumes:
       - fuseki_data:/fuseki
     command: "/jena-fuseki/fuseki-server --update --mem /sord"

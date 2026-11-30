@@ -42,10 +42,10 @@ def login():
         role = request.form.get("role")
         password = request.form.get("password")
 
-        if role == "reporter" and password == REPORTER_PASS:
+        if role == "reporter" and REPORTER_PASS and password == REPORTER_PASS:
             session["role"] = role
             return redirect(url_for("form"))
-        elif role == "reviewer" and password == REVIEWER_PASS:
+        elif role == "reviewer" and REVIEWER_PASS and password == REVIEWER_PASS:
             session["role"] = role
             return redirect(url_for("reviewer"))
         else:
@@ -126,20 +126,19 @@ def ensure_fuseki_dataset(dataset_name):
     url = f"{FUSEKI_BASE}/$/datasets"
     auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
     resp = requests.get(url, auth=auth, timeout=10)
-    if resp.status_code == 200:
-        datasets = resp.json().get("datasets", [])
-        for ds in datasets:
-            if ds.get("ds.name") == f"/{dataset_name}":
-                return True
+    resp.raise_for_status()
+    for dataset in resp.json().get("datasets", []):
+        if dataset.get("ds.name") == f"/{dataset_name}":
+            return
     
     create_url = f"{FUSEKI_BASE}/$/datasets"
     data = {"dbName": dataset_name, "dbType": "tdb2"}
-    requests.post(create_url, data=data, auth=auth, timeout=10)
-    return True
+    created = requests.post(create_url, data=data, auth=auth, timeout=10)
+    created.raise_for_status()
 
 @app.route("/convert_and_upload", methods=["POST"])
 def convert_and_upload():
-    if "role" not in session:
+    if session.get("role") != "reviewer":
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
     try:
@@ -155,7 +154,7 @@ def convert_and_upload():
     except requests.exceptions.RequestException as e:
         return jsonify({"success": False, "message": f"Could not ensure Fuseki dataset: {e}"}), 502
 
-    data_url = f"{FUSEKI_BASE}/sord/data"
+    data_url = f"{FUSEKI_BASE}/sord/data?default"
     try:
         headers = {"Content-Type": "text/turtle"}
         auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
@@ -177,7 +176,7 @@ def convert_and_upload():
 
 @app.route("/convert_and_upload_allegrograph", methods=["POST"])
 def convert_and_upload_allegrograph():
-    if "role" not in session:
+    if session.get("role") != "reviewer":
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
     graph_name = os.getenv("AG_RELEASE_GRAPH")

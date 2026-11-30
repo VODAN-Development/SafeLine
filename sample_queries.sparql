@@ -1,91 +1,51 @@
-# ========================================
-# Query 1: Count incidents by type
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
+# Run each SELECT separately. These examples use the bundled HDS profile.
+# GRAPH ?release keeps counts separate for each AllegroGraph publication.
+# In Fuseki's default graph, remove GRAPH ?release and its enclosing braces
+# and remove ?release from SELECT, GROUP BY and ORDER BY.
 
-SELECT ?incidentType (COUNT(?incident) AS ?count)
+# Incidents by violence category
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:violenceType ?category . } }
+GROUP BY ?release ?category
+
+# Incidents by town
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?town (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasLocation/hds:town ?town . } }
+GROUP BY ?release ?town
+
+# Incidents by recorded victim gender. The CSV gives one gender per record,
+# so its incident-level victim count cannot be apportioned among individuals.
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasVictim/hds:gender ?gender . } }
+GROUP BY ?release ?gender
+
+# Incidents by reported perpetrator affiliation
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?affiliation (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasPerpetrator/hds:affiliation ?affiliation . } }
+GROUP BY ?release ?affiliation
+
+# Incidents by calendar year
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
+GROUP BY ?release ?year
+ORDER BY ?release ?year
+
+# Incident details including incomplete records
+PREFIX hds: <urn:safeline:provisional:hds:>
+SELECT ?release ?incident ?date ?category ?town ?victims ?affiliation
 WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:incidentType ?incidentType .
-}
-GROUP BY ?incidentType
-ORDER BY DESC(?count)
-
-# ========================================
-# Query 2: Count incidents by location
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?location (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasLocation ?loc .
-  ?loc sord:locationName ?location .
-}
-GROUP BY ?location
-ORDER BY DESC(?count)
-
-# ========================================
-# Query 3: Count victims by gender
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?gender (SUM(?numVictims) AS ?totalVictims)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasVictim ?victim .
-  ?victim sord:gender ?gender ;
-          sord:numberOfVictims ?numVictims .
-}
-GROUP BY ?gender
-ORDER BY DESC(?totalVictims)
-
-# ========================================
-# Query 4: Count incidents by perpetrator affiliation
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?affiliation (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasPerpetrator ?perp .
-  ?perp sord:affiliation ?affiliation .
-}
-GROUP BY ?affiliation
-ORDER BY DESC(?count)
-
-# ========================================
-# Query 5: Incidents by year (timeline)
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?year (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:incidentDate ?date .
-  BIND(SUBSTR(?date, 1, 4) AS ?year)
-  FILTER(REGEX(?year, "^[0-9]{4}$"))
-}
-GROUP BY ?year
-ORDER BY ?year
-
-# ========================================
-# Query 6: Get all incidents with complete information
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-PREFIX schema: <http://schema.org/>
-
-SELECT ?recordId ?date ?type ?location ?numVictims ?affiliation
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:recordId ?recordId ;
-            sord:incidentDate ?date ;
-            sord:incidentType ?type ;
-            sord:hasLocation ?loc ;
-            sord:hasVictim ?victim ;
-            sord:hasPerpetrator ?perp .
-  ?loc sord:locationName ?location .
-  ?victim sord:numberOfVictims ?numVictims .
-  ?perp sord:affiliation ?affiliation .
+  GRAPH ?release {
+    ?incident a hds:Incident .
+    OPTIONAL { ?incident hds:incidentDate ?date }
+    OPTIONAL { ?incident hds:violenceType ?category }
+    OPTIONAL { ?incident hds:hasLocation/hds:town ?town }
+    OPTIONAL { ?incident hds:victimCount ?victims }
+    OPTIONAL { ?incident hds:hasPerpetrator/hds:affiliation ?affiliation }
+  }
 }
 LIMIT 100

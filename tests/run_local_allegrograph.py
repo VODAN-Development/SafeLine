@@ -18,6 +18,19 @@ def docker(*args, **kwargs):
     return subprocess.run(["docker", *args], check=True, text=True, **kwargs)
 
 
+def wait_for_server(session, base):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            version = session.get(base + "/version", timeout=3)
+            if version.ok:
+                return version
+        except (requests.ConnectionError, requests.Timeout):
+            pass
+        time.sleep(1)
+    raise RuntimeError("AllegroGraph did not become ready within 120 seconds")
+
+
 def main():
     context = docker("context", "show", capture_output=True).stdout.strip()
     endpoint = docker("context", "inspect", context, "--format",
@@ -40,24 +53,41 @@ def main():
         session = requests.Session()
         session.trust_env = False
         session.auth = (user, password)
-        deadline = time.monotonic() + 120
-        while time.monotonic() < deadline:
-            try:
-                version = session.get(base + "/version", timeout=3)
-                if version.ok:
-                    break
-            except requests.ConnectionError:
-                pass
-            time.sleep(1)
-        else:
-            raise RuntimeError("AllegroGraph did not become ready within 120 seconds")
+        version = wait_for_server(session, base)
         print("AllegroGraph:", version.text.strip(), flush=True)
         repo = "safeline-test"
         session.put(base + "/repositories/" + repo, params={"override": "false"}, timeout=30).raise_for_status()
         test_env = dict(os.environ, AG_BASE_URL=base, AG_REPO=repo, AG_USER=user, AG_PASSWORD=password,
                         NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost", PYTHONOPTIMIZE="")
         with TemporaryDirectory() as work:
-            subprocess.run([sys.executable, str(LIVE_TEST)], cwd=work, env=test_env, check=True)
+            run_id = uuid4()
+            subprocess.run([sys.executable, str(LIVE_TEST), "--disposable-run", str(run_id)],
+                           cwd=work, env=test_env, check=True)
+        docker("restart", name)
+        # Docker can assign a different ephemeral host port on restart.
+        address = docker("port", name, "10035/tcp", capture_output=True).stdout.strip()
+        if not address.startswith("127.0.0.1:"):
+            raise RuntimeError("Expected a loopback-only port binding after restart")
+        base = "http://" + address
+        wait_for_server(session, base)
+        target = "urn:safeline:test:" + run_id.hex
+        other = target + ":other"
+        query = f"""
+            PREFIX hds: <urn:safeline:provisional:hds:>
+            ASK {{
+              GRAPH <{target}> {{
+                <http://fieldlab2.org/data/TEST-01> a hds:Incident ;
+                    hds:victimCount 3 ; hds:violenceType "Sexual Assault" .
+              }}
+              GRAPH <{other}> {{ <{other}> a <{other}> }}
+            }}
+        """
+        result = session.post(f"{base}/repositories/{repo}", data={"query": query, "infer": "false"},
+                              headers={"Accept": "application/sparql-results+json"}, timeout=20)
+        result.raise_for_status()
+        if not result.json()["boolean"]:
+            raise RuntimeError("Corrected release or isolation marker missing after restart")
+        print("Corrected release and separate graph survived the container restart.")
     finally:
         docker("rm", "--force", "--volumes", name)
 
