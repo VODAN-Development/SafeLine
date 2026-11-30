@@ -12,7 +12,7 @@ from rdflib import Dataset, Graph, Literal, RDF, URIRef, XSD
 from rdflib.compare import isomorphic
 
 import app as web
-from csv_reports_to_rdf import BASE, validated_graph
+from csv_reports_to_rdf import BASE, convert, validated_graph
 from hds_mapping import GEO, HDS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +52,48 @@ class PipelineTest(unittest.TestCase):
                 client.post("/", data={"role": role})
                 with client.session_transaction() as session:
                     self.assertNotIn("role", session)
+
+    def test_invalid_csv_structure_blocks_export_and_both_uploads(self):
+        self.write()
+        output = self.csv.with_suffix(".ttl")
+        convert(self.csv, output)
+        previous = output.read_bytes()
+        cases = [
+            ("incident_id,typo\nTEST,private-value\n", "unapproved CSV column"),
+            ("incident_id,num_victims,num_victims\nTEST,1,2\n", "Duplicate CSV column"),
+            ("incident_id,camp\nFIRST,ok\nSECOND,ok,extra\n", "3 values for 2 columns"),
+            ("incident_id,camp\nTEST,ok,\n", "3 values for 2 columns"),
+            ("incident_id,camp\nTEST\n", "1 values for 2 columns"),
+            ('incident_id,camp\nTEST,"unfinished', "Malformed CSV"),
+        ]
+        with patch.dict(web.app.config, SECRET_KEY="test"), patch.object(web, "requests") as http, \
+             patch.multiple(web, AG_BASE_URL="http://localhost", AG_REPO="test", AG_USER="test", AG_PASSWORD="test"), \
+             patch.dict(os.environ, SAFELINE_RELEASE_CSV=str(self.csv), AG_RELEASE_GRAPH=str(TARGET)):
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reviewer"
+            for text, error in cases:
+                with self.subTest(error=error):
+                    self.csv.write_text(text)
+                    with self.assertRaisesRegex(ValueError, error):
+                        convert(self.csv, output)
+                    for route in ("/convert_and_upload", "/convert_and_upload_allegrograph"):
+                        response = client.post(route)
+                        self.assertEqual(response.status_code, 422)
+                        self.assertIn(error, response.json["message"])
+                    self.assertEqual(output.read_bytes(), previous)
+            self.assertFalse(http.mock_calls)
+
+    def test_form_refuses_to_append_under_a_different_header(self):
+        self.csv.write_text("camp,incident_id\nprevious,TEST\n")
+        previous = self.csv.read_bytes()
+        with patch.object(web, "CSV_FILE", str(self.csv)), patch.dict(web.app.config, SECRET_KEY="test"):
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reporter"
+            response = client.post("/submit", data={"incident_date": "2026-01-01"})
+            self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.csv.read_bytes(), previous)
 
     def test_fuseki_receives_validated_turtle_and_stops_on_setup_failure(self):
         self.write(count="3")

@@ -105,11 +105,21 @@ def submit():
     if errors:
         return jsonify({"success": False, "message": "Validation failed", "errors": errors}), 400
 
-    # Guarantee column order mapped by SCHEMA keys
-    row = [validated.get(field, "") for field in CSV_HEADERS]
+    # csv.writer uses Python's True/False spelling; emit RDF boolean spelling.
+    row = []
+    for field in CSV_HEADERS:
+        value = validated.get(field, "")
+        if isinstance(value, bool):
+            value = str(value).lower()
+        row.append(value)
 
     # Check if the file is missing or completely empty
     file_has_content = os.path.exists(CSV_FILE) and os.path.getsize(CSV_FILE) > 0
+
+    if file_has_content:
+        with open(CSV_FILE, newline="", encoding="utf-8-sig") as existing:
+            if next(csv.reader(existing), []) != CSV_HEADERS:
+                return jsonify(success=False, message="Form CSV header differs from the static form."), 409
 
     with open(CSV_FILE, "a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)

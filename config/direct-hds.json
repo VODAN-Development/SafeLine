@@ -4,5 +4,6 @@
     "Sexual Assault"
   ],
   "namespace": "urn:safeline:provisional:hds:",
-  "termOverrides": {}
+  "termOverrides": {},
+  "additionalProperties": {}
 }

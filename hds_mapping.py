@@ -73,6 +73,7 @@ def absolute_iri(iri, role):
 class ReleaseProfile:
     terms: dict[str, URIRef]
     sexual_violence_categories: list[str]
+    additional_properties: dict[URIRef, str]
 
 
 def load_profile():
@@ -103,7 +104,19 @@ def load_profile():
     categories = settings.get("sexualViolenceCategories")
     if not isinstance(categories, list):
         raise ValueError("Expected a list of sexual violence categories")
-    return ReleaseProfile(terms, categories)
+    # Approval names both the exact property and the entity allowed to publish it.
+    additional = settings.get("additionalProperties", {})
+    if not isinstance(additional, dict):
+        raise ValueError("additionalProperties must map property IRIs to entity roles")
+    approved = {}
+    for name, owner in additional.items():
+        predicate = absolute_iri(name, "additional property")
+        if owner not in ["Incident", *ENTITY_LINKS]:
+            raise ValueError(f"Unknown entity role for {name}")
+        if predicate in terms.values():
+            raise ValueError(f"Property already has a SafeLine binding: {name}")
+        approved[predicate] = owner
+    return ReleaseProfile(terms, categories, approved)
 
 
 def load_local_shapes(terms):

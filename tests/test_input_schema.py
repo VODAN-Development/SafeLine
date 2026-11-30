@@ -1,3 +1,5 @@
+import csv
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ from unittest.mock import patch
 
 from jsonschema import Draft202012Validator
 from rdflib import Literal, URIRef, XSD
+import app as web
 from csv_reports_to_rdf import validated_graph
 from hds_mapping import HDS, ROOT
 from input_schema import current_input_schema
@@ -28,6 +31,15 @@ class InputSchemaTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def approve_property(self, predicate, owner):
+        path = self.csv.with_suffix(".json")
+        settings = json.loads((ROOT / "config/direct-hds.json").read_text())
+        settings["additionalProperties"] = {str(predicate): owner}
+        path.write_text(json.dumps(settings))
+        selection = patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(path))
+        selection.start()
+        self.addCleanup(selection.stop)
+
     def test_schema_matches_static_form_and_is_deterministic(self):
         schema = current_input_schema()
         Draft202012Validator.check_schema(schema)
@@ -41,6 +53,8 @@ class InputSchemaTest(unittest.TestCase):
         self.model.write_text(text.replace("hds:town a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string",
                                            "hds:town a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:integer")
                               + '\nhds:weight a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:float ; rdfs:label "Weight" .')
+        self.assertNotIn(str(HDS.weight), current_input_schema()["properties"])
+        self.approve_property(HDS.weight, "Incident")
         schema = current_input_schema()
         self.assertEqual(schema["properties"]["town"]["type"], "integer")
         key = str(HDS.weight)
@@ -49,6 +63,67 @@ class InputSchemaTest(unittest.TestCase):
         graph = validated_graph(self.csv)
         self.assertIn((None, HDS.town, Literal(42)), graph)
         self.assertIn((None, HDS.weight, Literal("1.5", datatype=XSD.float)), graph)
+
+    def test_extra_property_requires_approval_and_a_current_declaration(self):
+        original = self.model.read_text()
+        extension = "\nhds:privateScore a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:integer ."
+        self.model.write_text(original + extension)
+        key = str(HDS.privateScore)
+        self.csv.write_text(f"incident_id,{key}\nTEST,7\n")
+        self.assertNotIn(key, current_input_schema()["properties"])
+        with self.assertRaisesRegex(ValueError, "unapproved CSV column"):
+            validated_graph(self.csv)
+
+        self.approve_property(HDS.privateScore, "Incident")
+        self.assertIn((None, HDS.privateScore, Literal(7)), validated_graph(self.csv))
+        self.model.write_text(original)
+        with self.assertRaisesRegex(ValueError, "approved data property"):
+            validated_graph(self.csv)
+        self.model.write_text(original + extension.replace("domain hds:Incident", "domain hds:Victim"))
+        with self.assertRaisesRegex(ValueError, "different domain"):
+            validated_graph(self.csv)
+
+    def test_remote_removal_preserves_the_last_approved_property(self):
+        url = "https://example.invalid/model.ttl"
+        previous = self.model.read_bytes()
+        declaration = b"\nhds:rating a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:integer ."
+        self.approve_property(HDS.rating, "Incident")
+        self.csv.write_text(f"incident_id,{HDS.rating}\nTEST,7\n")
+        with patch.dict(os.environ, HDS_MODEL_CACHE_DIR=str(self.model.parent / "cache")):
+            for model in (previous + declaration, previous):
+                response = BytesIO(model)
+                response.geturl = lambda: url
+                with patch("hds_model.urlopen", return_value=response):
+                    release = validated_graph(self.csv, url)
+                    self.assertIn((None, HDS.rating, Literal(7)), release)
+
+    def test_boolean_form_csv_and_rdf_round_trip(self):
+        original = self.model.read_text()
+        self.model.write_text(original.replace(
+            "hds:camp a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:string",
+            "hds:camp a owl:DatatypeProperty ; rdfs:domain hds:Location ; rdfs:range xsd:boolean"))
+        with patch.object(web, "CSV_FILE", str(self.csv)), patch.dict(web.app.config, SECRET_KEY="test"):
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reporter"
+            for spelling in ("true", "false"):
+                response = client.post("/submit", data={"incident_id": spelling, "incident_date": "2026-01-01",
+                                                        "camp": spelling})
+                self.assertEqual(response.status_code, 200)
+            with self.csv.open(newline="", encoding="utf-8") as source:
+                self.assertEqual([row["camp"] for row in csv.DictReader(source)], ["true", "false"])
+        release = validated_graph(self.csv)
+        for spelling in ("true", "false"):
+            location = URIRef("http://fieldlab2.org/data/location_" + spelling)
+            self.assertIn((location, HDS.camp, Literal(spelling, datatype=XSD.boolean)), release)
+        for spelling in ("True", "False", "1", "0", "invalid"):
+            self.csv.write_text(f"incident_id,camp\nTEST,{spelling}\n")
+            if spelling == "invalid":
+                with self.assertRaisesRegex(ValueError, "boolean"):
+                    validated_graph(self.csv)
+            else:
+                expected = spelling in ("True", "1")
+                self.assertIn((None, HDS.camp, Literal(expected)), validated_graph(self.csv))
 
     def test_shared_constraints_change_form_and_release(self):
         self.shapes.write_text("""
@@ -73,6 +148,7 @@ class InputSchemaTest(unittest.TestCase):
     def test_new_datetime_property_reaches_rdf(self):
         with self.model.open("a") as output:
             output.write("\nhds:logged a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:dateTime .")
+        self.approve_property(HDS.logged, "Incident")
         key = str(HDS.logged)
         self.assertEqual(current_input_schema()["properties"][key]["format"], "date-time")
         self.csv.write_text(f"incident_id,{key}\nTEST,2026-11-26T10:30:00Z\n")

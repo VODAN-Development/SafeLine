@@ -23,7 +23,8 @@ LOGGER = logging.getLogger(__name__)
 # the CSV layout. Counts must stay integers for the published aggregate.
 
 
-def check_profile(graph, terms, shapes):
+def check_profile(graph, profile, shapes):
+    terms = profile.terms
     for role, target in terms.items():
         for flag in graph.objects(target, OWL.deprecated):
             if flag.toPython() is True:
@@ -63,7 +64,7 @@ def check_profile(graph, terms, shapes):
         if role == "victimCount" and ranges != {XSD.integer}:
             raise ValueError("The reporting query requires an integer victim count")
     # Check the scalar fields against SHACL before caching a candidate model.
-    generate_schema(graph, shapes, terms)
+    generate_schema(graph, shapes, profile)
     return graph
 
 
@@ -74,17 +75,17 @@ def model_setting(name):
     return value or str(DEFAULT_MODEL)
 
 
-def local_model(path, terms, shapes):
+def local_model(path, profile, shapes):
     graph = Graph().parse(Path(path).resolve().as_uri(), format="turtle")
-    return check_profile(graph, terms, shapes)
+    return check_profile(graph, profile, shapes)
 
 
-def load_hds_model(source=None, *, terms=None, shapes=None):
+def load_hds_model(source=None, *, profile=None, shapes=None):
     """Prefer the configured source, then its cache; allow an offline cold start."""
-    if terms is None:
-        terms = load_profile().terms
+    if profile is None:
+        profile = load_profile()
     if shapes is None:
-        local, shared = load_shapes(terms)
+        local, shared = load_shapes(profile.terms)
         shapes = local + shared
     if source is None:
         configured = model_setting("HDS_MODEL_SOURCE")
@@ -93,7 +94,7 @@ def load_hds_model(source=None, *, terms=None, shapes=None):
     if not location.lower().startswith("https://"):
         if "://" in location:
             raise ValueError(f"Unsupported model URL scheme: {urlsplit(location).scheme}")
-        return local_model(source, terms, shapes)
+        return local_model(source, profile, shapes)
 
     directory = configured_path("HDS_MODEL_CACHE_DIR", "instance/hds-models")
     cache = directory / (hashlib.sha256(location.encode()).hexdigest() + ".nt")
@@ -105,18 +106,18 @@ def load_hds_model(source=None, *, terms=None, shapes=None):
             except Exception as exc:
                 # RDFLib can raise different parser exceptions for malformed Turtle.
                 raise ValueError("Invalid HDS Turtle document") from exc
-        check_profile(graph, terms, shapes)
+        check_profile(graph, profile, shapes)
     except (OSError, HTTPException, ValueError) as exc:
         if cache.is_file():
             LOGGER.warning("HDS update rejected (%s); using the last compatible model.", type(exc).__name__)
-            return check_profile(Graph().parse(cache, format="nt"), terms, shapes)
+            return check_profile(Graph().parse(cache, format="nt"), profile, shapes)
         if isinstance(exc, ValueError):
             raise
         fallback = model_setting("HDS_MODEL_FALLBACK")
         if "://" in fallback:
             raise ValueError("HDS_MODEL_FALLBACK must be a local Turtle file") from exc
         LOGGER.warning("HDS source unavailable and cache empty; checking the local fallback.")
-        return local_model(PROJECT_ROOT / fallback, terms, shapes)
+        return local_model(PROJECT_ROOT / fallback, profile, shapes)
 
     # N-Triples preserves resolved IRIs when the remote document uses relative terms.
     directory.mkdir(parents=True, exist_ok=True)

@@ -32,25 +32,36 @@ def json_value(literal):
     return value
 
 
-def field_schema(model, shapes, predicate, owner):
-    """Read constraints that apply to this property on this record's entity."""
-    datatypes = set(model.objects(predicate, RDFS.range))
-    field = {"x-rdf-property": str(predicate), "x-rdf-class": str(owner)}
-    labels = sorted(str(label) for label in model.objects(predicate, RDFS.label))
-    if labels:
-        field["title"] = labels[0]
-    required = False
-    choices = None
+def applicable_property_shapes(shapes, predicate, owner):
+    """Yield active rules for this property and whether they also target missing cells."""
     for shape in shapes.subjects(SH.path, predicate):
+        # A property shape can target a class directly or belong to a node shape
+        # that selects that class. A subjects-of target only sees existing values.
         targets = set(shapes.objects(shape, SH.targetClass))
         for parent in shapes.subjects(SH.property, shape):
             if (parent, SH.deactivated, Literal(True)) not in shapes:
                 targets.update(shapes.objects(parent, SH.targetClass))
-        targets_present_values = (shape, SH.targetSubjectsOf, predicate) in shapes
-        if owner not in targets and not targets_present_values:
+        applies_to_existing_values = (shape, SH.targetSubjectsOf, predicate) in shapes
+        if owner not in targets and not applies_to_existing_values:
             continue
         if (shape, SH.deactivated, Literal(True)) in shapes:
             continue
+        yield shape, owner in targets
+
+
+def field_schema(model, shapes, predicate, owner):
+    """Read constraints that apply to this property on this record's entity."""
+    datatypes = set(model.objects(predicate, RDFS.range))
+    field = {"x-rdf-property": str(predicate), "x-rdf-class": str(owner)}
+    labels = []
+    for label in model.objects(predicate, RDFS.label):
+        labels.append(str(label))
+    labels.sort()
+    if labels:
+        field["title"] = labels[0]
+    required = False
+    choices = None
+    for shape, class_target in applicable_property_shapes(shapes, predicate, owner):
         for constraint in shapes.predicates(shape):
             if constraint not in ANNOTATIONS | CONSTRAINTS and str(constraint).startswith(str(SH)):
                 raise ValueError(f"Unsupported input shape constraint {constraint} on {predicate}")
@@ -58,17 +69,22 @@ def field_schema(model, shapes, predicate, owner):
         for count in shapes.objects(shape, SH.minCount):
             if int(count) > 1:
                 raise ValueError(f"The static field {predicate} cannot represent multiple values")
-            if owner in targets and int(count) == 1:
+            if class_target and int(count) == 1:
                 required = True
         if (shape, SH.maxCount, Literal(0)) in shapes:
             raise ValueError(f"The selected field {predicate} is prohibited")
-        for constraint, key, combine in [
-            (SH.minInclusive, "minimum", max), (SH.maxInclusive, "maximum", min),
-            (SH.minLength, "minLength", max), (SH.maxLength, "maxLength", min),
-        ]:
+        # All applicable shapes must pass. Keep the highest lower bound
+        # and the lowest upper bound, regardless of RDF statement order.
+        for constraint, key in [(SH.minInclusive, "minimum"), (SH.minLength, "minLength")]:
             for bound in shapes.objects(shape, constraint):
                 value = json_value(bound)
-                field[key] = combine(field.get(key, value), value)
+                if key not in field or value > field[key]:
+                    field[key] = value
+        for constraint, key in [(SH.maxInclusive, "maximum"), (SH.maxLength, "maxLength")]:
+            for bound in shapes.objects(shape, constraint):
+                value = json_value(bound)
+                if key not in field or value < field[key]:
+                    field[key] = value
         for head in shapes.objects(shape, SH["in"]):
             allowed = []
             for item in shapes.items(head):
@@ -76,7 +92,11 @@ def field_schema(model, shapes, predicate, owner):
             if choices is None:
                 choices = allowed
             else:
-                choices = [value for value in choices if value in allowed]
+                common = []
+                for value in choices:
+                    if value in allowed:
+                        common.append(value)
+                choices = common
     if len(datatypes) != 1:
         raise ValueError(f"Incompatible direct HDS datatype or missing range for {predicate}")
     datatype = datatypes.pop()
@@ -97,7 +117,8 @@ def field_schema(model, shapes, predicate, owner):
     return field, required
 
 
-def generate_schema(model, shapes, terms):
+def check_shape_paths(shapes, terms):
+    """A flat CSV cell can name one property, not a sequence of RDF links."""
     for entity in ["Incident", *ENTITY_LINKS]:
         for node in shapes.subjects(SH.targetClass, terms[entity]):
             if (node, SH.deactivated, Literal(True)) in shapes:
@@ -108,6 +129,11 @@ def generate_schema(model, shapes, terms):
                 for path in shapes.objects(shape, SH.path):
                     if not isinstance(path, URIRef):
                         raise ValueError("Complex SHACL paths require an explicit input mapping")
+
+
+def generate_schema(model, shapes, profile):
+    terms = profile.terms
+    check_shape_paths(shapes, terms)
     properties = {"incident_id": {"type": "string", "minLength": 1}}
     required = ["incident_id"]
     for column, (entity, role) in CSV_FIELDS.items():
@@ -115,23 +141,22 @@ def generate_schema(model, shapes, terms):
         properties[column] = field
         if mandatory:
             required.append(column)
-    # An additional scalar property has no historical CSV name. Its full IRI
-    # is a stable key for JSON and imported CSVs, even across namespaces.
-    mapped = set(terms.values())
-    for entity in ["Incident", *ENTITY_LINKS]:
+    # Start from local approval. A new declaration in the shared ontology
+    # cannot, by itself, add a field to a SafeLine release.
+    for predicate, entity in sorted(profile.additional_properties.items()):
         owner = terms[entity]
-        for predicate in sorted(model.subjects(RDFS.domain, owner), key=str):
-            if predicate in mapped or (predicate, RDF.type, OWL.DatatypeProperty) not in model:
-                continue
-            if (predicate, OWL.deprecated, Literal(True)) in model:
-                continue
-            if set(model.objects(predicate, RDFS.domain)) != {owner}:
-                raise ValueError(f"Ambiguous input field domain for {predicate}")
-            column = str(predicate)
-            field, mandatory = field_schema(model, shapes, predicate, owner)
-            properties[column] = field
-            if mandatory:
-                required.append(column)
+        kinds = set(model.objects(predicate, RDF.type))
+        if OWL.DatatypeProperty not in kinds or OWL.ObjectProperty in kinds or OWL.Class in kinds:
+            raise ValueError(f"Missing or incompatible approved data property: {predicate}")
+        if (predicate, OWL.deprecated, Literal(True)) in model:
+            raise ValueError(f"Deprecated approved property: {predicate}")
+        if set(model.objects(predicate, RDFS.domain)) != {owner}:
+            raise ValueError(f"Approved property has a different domain: {predicate}")
+        column = str(predicate)
+        field, mandatory = field_schema(model, shapes, predicate, owner)
+        properties[column] = field
+        if mandatory:
+            required.append(column)
     return {"$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object", "properties": properties, "required": required,
             "additionalProperties": False}
@@ -152,8 +177,8 @@ def current_input_schema():
     profile = load_profile()
     local, shared = load_shapes(profile.terms)
     shapes = local + shared
-    model = load_hds_model(terms=profile.terms, shapes=shapes)
-    return generate_schema(model, shapes, profile.terms)
+    model = load_hds_model(profile=profile, shapes=shapes)
+    return generate_schema(model, shapes, profile)
 
 
 if __name__ == "__main__":

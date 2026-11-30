@@ -25,9 +25,9 @@ def field_literal(column, value, definition):
     if column == "incident_time_range" and value == "Unknown":
         return None
     if definition["type"] == "boolean":
-        if value in ("true", "1"):
+        if value.lower() in ("true", "1"):
             return Literal(True)
-        if value in ("false", "0"):
+        if value.lower() in ("false", "0"):
             return Literal(False)
         raise ReleaseValidationError(f"{column} must be a boolean.")
     if definition.get("format") == "date-time":
@@ -71,10 +71,26 @@ def csv_to_hds_graph(csv_file, profile, schema):
     seen = set()
     prefixes = {"Location": "location_", "Victim": "victim_", "Perpetrator": "perp_", "Publication": "publication_"}
     with open(csv_file, newline="", encoding="utf-8-sig") as source:
-        reader = csv.DictReader(source)
-        if not reader.fieldnames or "incident_id" not in reader.fieldnames:
+        reader = csv.reader(source, strict=True)
+        headers = next(reader, [])
+        if "incident_id" not in headers:
             raise ValueError("Missing incident_id column")
-        for row in reader:
+        seen_headers = set()
+        for position, header in enumerate(headers, start=1):
+            if header in seen_headers:
+                raise ReleaseValidationError(f"Duplicate CSV column at position {position}.")
+            if header not in schema["properties"]:
+                raise ReleaseValidationError(f"Unrecognized or unapproved CSV column at position {position}.")
+            seen_headers.add(header)
+
+        for cells in reader:
+            if not cells:
+                continue
+            if len(cells) != len(headers):
+                raise ReleaseValidationError(
+                    f"CSV line {reader.line_num} has {len(cells)} values for {len(headers)} columns."
+                )
+            row = dict(zip(headers, cells))
             identifier = row.get("incident_id")
             if not identifier or not identifier.strip() or identifier in seen:
                 raise ValueError(f"Missing or duplicate incident ID on CSV line {reader.line_num}")
@@ -123,9 +139,12 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     profile = load_profile()
     shapes, shared_shapes = load_shapes(profile.terms)
     combined = shapes + shared_shapes
-    model = load_hds_model(model_source, terms=profile.terms, shapes=combined)
-    schema = generate_schema(model, combined, profile.terms)
-    graph = csv_to_hds_graph(csv_file, profile, schema)
+    model = load_hds_model(model_source, profile=profile, shapes=combined)
+    schema = generate_schema(model, combined, profile)
+    try:
+        graph = csv_to_hds_graph(csv_file, profile, schema)
+    except csv.Error as exc:
+        raise ReleaseValidationError("Malformed CSV quoting or field size.") from exc
     # Prefixes make exported Turtle readable without copying the ontology into the release.
     for prefix, namespace in model.namespaces():
         graph.bind(prefix, namespace)
