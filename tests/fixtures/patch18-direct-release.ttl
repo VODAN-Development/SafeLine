@@ -1,0 +1,42 @@
+@prefix geo1: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
+@prefix hds: <urn:safeline:provisional:hds:> .
+@prefix schema1: <http://schema.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://fieldlab2.org/data/TEST> a hds:Incident ;
+    schema1:description "test-short_desc" ;
+    hds:dateReportReceived "2024-02-29"^^xsd:date ;
+    hds:dateReportRecorded "2024-02-29"^^xsd:date ;
+    hds:hasLocation <http://fieldlab2.org/data/location_TEST> ;
+    hds:hasPerpetrator <http://fieldlab2.org/data/perp_TEST> ;
+    hds:hasSource <http://fieldlab2.org/data/publication_TEST> ;
+    hds:hasVictim <http://fieldlab2.org/data/victim_TEST> ;
+    hds:incidentDate "2024-02-29"^^xsd:date ;
+    hds:incidentDomain hds:sexualViolence ;
+    hds:inputBy "test-input_by" ;
+    hds:organisationId "test-org_id" ;
+    hds:temporal "Night" ;
+    hds:victimCount 2 ;
+    hds:violenceType "Sexual Assault" .
+
+<http://fieldlab2.org/data/location_TEST> a hds:Location ;
+    geo1:lat "23.0"^^xsd:float ;
+    geo1:long "12.0"^^xsd:float ;
+    hds:camp "test-camp" ;
+    hds:country "test-country" ;
+    hds:state "test-state" ;
+    hds:town "test-town" ;
+    hds:village "test-village" .
+
+<http://fieldlab2.org/data/perp_TEST> a hds:Perpetrator ;
+    hds:affiliation "test-perp_affiliation" ;
+    hds:numberOfPerpetrators 1 .
+
+<http://fieldlab2.org/data/publication_TEST> a hds:Publication ;
+    hds:datePublished "2024-02-29"^^xsd:date ;
+    hds:publicationType "test-pub_type" ;
+    hds:url "test-pub_link" .
+
+<http://fieldlab2.org/data/victim_TEST> a hds:Victim ;
+    hds:age 35 ;
+    hds:gender "Unknown" .

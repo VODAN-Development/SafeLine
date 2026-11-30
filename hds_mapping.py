@@ -16,7 +16,7 @@ SORD = Namespace("http://fieldlab2.org/ontology/sord#")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
-# The SORD route and legacy direct mapping files use these source vocabulary terms.
+# Source identifiers in the local SHACL template, resolved to the active HDS terms.
 SORD_FIELDS = {
     role: SORD[role] for role in (
         "Location", "Victim", "Perpetrator", "Publication",

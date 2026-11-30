@@ -6,11 +6,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch, Mock
 
 from pyshacl import validate
-from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef, XSD
+from rdflib import Dataset, Literal, RDF, URIRef, XSD
 from rdflib.compare import isomorphic
 
 import app as web
-from csv_reports_to_rdf import BASE, GEO, HDS, SCHEMA, SORD, build_graph, validated_graph
+from csv_reports_to_rdf import BASE, validated_graph
+from hds_mapping import GEO, HDS
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = URIRef("urn:safeline:test:release:v1")
@@ -18,7 +19,7 @@ TARGET = URIRef("urn:safeline:test:release:v1")
 
 class PipelineTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict(os.environ, HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_RELEASE_MODE="sord-cdm", HDS_SHARED_SHAPES="")
+        config = patch.dict(os.environ, HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES="")
         config.start()
         self.addCleanup(config.stop)
         directory = TemporaryDirectory()
@@ -31,41 +32,23 @@ class PipelineTest(unittest.TestCase):
             writer.writerow(["incident_id", "violence_type", "num_victims", "incident_date", "victim_age", "num_perpetrators"])
             writer.writerows([["TEST-01", category, count, "2026-01-02", age, perpetrators]] * copies)
 
-    def test_field_inventory_and_ontology_alignment(self):
+    def test_documented_fields_match_form(self):
         import re
         from schema import SCHEMA as fields
 
         table = (ROOT / "docs/field-mapping.md").read_text(encoding="utf-8")
         rows = re.findall(r"^\| ([a-z_]+) \|", table, re.MULTILINE)
         self.assertCountEqual(rows, fields)
-        terms = Graph().parse(ROOT / "sord_ontology.ttl")
-        links = Graph().parse(ROOT / "sord_to_cdm_mapper.ttl")
-        self.assertIn((SORD.SexualViolenceIncident, RDFS.subClassOf, HDS.Incident), links)
-        self.assertIn((SORD.numberOfVictims, RDFS.subPropertyOf, HDS.victimCount), links)
-        self.assertIn((SORD.numberOfVictims, RDFS.domain, SORD.SexualViolenceIncident), terms)
-        with self.csv.open("w", encoding="utf-8", newline="") as output:
-            writer = csv.DictWriter(output, fieldnames=fields)
-            writer.writeheader()
-            values = {name: rules.get("choices", ["synthetic"])[0] for name, rules in fields.items()}
-            for name in ("incident_date", "date_received", "date_recorded", "pub_date"):
-                values[name] = "2026-01-02"
-            for name in ("latitude", "longitude", "num_victims", "num_perpetrators", "victim_age"):
-                values[name] = "2"
-            writer.writerow(values)
-        for subject, predicate, obj in validated_graph(self.csv):
-            for term in (predicate, obj):
-                if str(term).startswith(str(SORD)):
-                    self.assertIn((term, RDF.type, None), terms)
 
     def test_semantics_and_repeatability(self):
         self.write()
         graph = validated_graph(self.csv)
         incident = URIRef(BASE + "TEST-01")
         for pair in [(RDF.type, HDS.Incident), (HDS.victimCount, Literal(2)),
-                     (SORD.violenceType, Literal("Sexual Assault")),
+                     (HDS.violenceType, Literal("Sexual Assault")),
                      (HDS.incidentDomain, HDS.sexualViolence)]:
             self.assertIn((incident, *pair), graph)
-        self.assertTrue(isomorphic(graph, build_graph(self.csv)))
+        self.assertTrue(isomorphic(graph, validated_graph(self.csv)))
 
     def test_zero_missing_and_unspecified_domain(self):
         self.write("0.0", "Other")
@@ -110,8 +93,8 @@ class PipelineTest(unittest.TestCase):
     def test_release_choices(self):
         from schema import SCHEMA as fields
 
-        for field, predicate in [("violence_type", SORD.violenceType),
-                                 ("incident_time_range", SCHEMA.temporal), ("victim_gender", SORD.gender)]:
+        for field, predicate in [("violence_type", HDS.violenceType),
+                                 ("incident_time_range", HDS.temporal), ("victim_gender", HDS.gender)]:
             for value in ["", *fields[field]["choices"]]:
                 with self.subTest(field=field, value=value):
                     self.csv.write_text(f"incident_id,{field}\nTEST, {value} \n")
@@ -123,8 +106,8 @@ class PipelineTest(unittest.TestCase):
                                      field == "violence_type" and value in ("Rape", "Sexual Assault"))
 
     def test_calendar_dates(self):
-        fields = {"incident_date": SORD.incidentDate, "date_received": SORD.dateReportReceived,
-                  "date_recorded": SORD.dateReportRecorded, "pub_date": SCHEMA.datePublished}
+        fields = {"incident_date": HDS.incidentDate, "date_received": HDS.dateReportReceived,
+                  "date_recorded": HDS.dateReportRecorded, "pub_date": HDS.datePublished}
         for field, predicate in fields.items():
             for value in ("2024-02-29", "", "2025-02-29", "2026-04-31", "20260101", "2026-01-01T12:00:00"):
                 with self.subTest(field=field, value=value):
@@ -149,7 +132,7 @@ class PipelineTest(unittest.TestCase):
         self.write()
         incident = URIRef(BASE + "TEST-01")
         for triple in [(incident, RDF.type, HDS.Incident), (incident, HDS.victimCount, Literal(2))]:
-            graph = build_graph(self.csv)
+            graph = validated_graph(self.csv)
             graph.remove(triple)
             if triple[1] == HDS.victimCount:
                 graph.add((incident, HDS.victimCount, Literal("two")))

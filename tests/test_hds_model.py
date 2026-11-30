@@ -15,7 +15,7 @@ HDS = Namespace("urn:safeline:provisional:hds:")
 
 class ModelTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_RELEASE_MODE="sord-cdm", HDS_SHARED_SHAPES="")
+        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", HDS_TERM_MAPPING="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES="")
         config.start()
         self.addCleanup(config.stop)
 
@@ -85,7 +85,7 @@ class ModelTest(unittest.TestCase):
             self.assertEqual(len(list(Path(directory).glob("*.nt"))), 1)
 
     def test_normal_conversion_uses_only_its_own_accepted_source(self):
-        from csv_reports_to_rdf import HDS, validated_graph
+        from csv_reports_to_rdf import validated_graph
 
         url = "https://example.org/a/model.ttl"
         response = BytesIO(DEFAULT_MODEL.read_bytes())

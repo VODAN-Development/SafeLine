@@ -9,8 +9,8 @@ from unittest.mock import Mock, patch
 from rdflib import Dataset, Graph, Literal, RDF, RDFS, URIRef, XSD
 
 import app as web
-from csv_reports_to_rdf import BASE, HDS, validated_graph
-from hds_mapping import GEO, SCHEMA as SCHEMA_ORG, SORD_FIELDS, ROOT, incident_counts_query
+from csv_reports_to_rdf import convert, validated_graph
+from hds_mapping import GEO, ROOT, incident_counts_query
 from schema import SCHEMA
 
 
@@ -19,7 +19,7 @@ class DirectHDSTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.csv = Path(temp.name) / "reports.csv"
-        self.settings = patch.dict(os.environ, SAFELINE_RELEASE_MODE="direct-hds", SAFELINE_DIRECT_MAPPING="",
+        self.settings = patch.dict(os.environ, SAFELINE_DIRECT_MAPPING="",
                                    HDS_MODEL_SOURCE="", HDS_TERM_MAPPING="", HDS_SHARED_SHAPES="",
                                    AG_RELEASE_GRAPH="urn:test:direct", SAFELINE_RELEASE_CSV=str(self.csv))
         self.settings.start()
@@ -39,41 +39,17 @@ class DirectHDSTest(unittest.TestCase):
             writer.writeheader()
             writer.writerow(values)
 
-    def test_all_fields_and_entities(self):
+    def test_file_export_matches_patch18_direct_release(self):
         self.write()
-        with patch("csv_reports_to_rdf.materialize_cdm", side_effect=AssertionError):
-            graph = validated_graph(self.csv)
-        incident = URIRef(BASE + "TEST")
-        self.assertIn((incident, RDF.type, HDS.Incident), graph)
-        self.assertIn((incident, HDS.incidentDomain, HDS.sexualViolence), graph)
-        groups = [
-            (incident, {"organisationId": "test-org_id", "inputBy": "test-input_by", "victimCount": 2,
-                        "temporal": "Night", "violenceType": "Sexual Assault"}),
-        ]
-        for link, kind, fields in [
-            ("hasVictim", "Victim", {"age": 35, "gender": "Unknown"}),
-            ("hasPerpetrator", "Perpetrator", {"numberOfPerpetrators": 1, "affiliation": "test-perp_affiliation"}),
-            ("hasLocation", "Location", {field: "test-" + field for field in ("country", "state", "town", "village", "camp")}),
-            ("hasSource", "Publication", {"publicationType": "test-pub_type", "url": "test-pub_link"}),
-        ]:
-            entity, = graph.objects(incident, HDS[link])
-            self.assertIn((entity, RDF.type, HDS[kind]), graph)
-            groups.append((entity, fields))
-        for entity, fields in groups:
-            for predicate, value in fields.items():
-                self.assertIn((entity, HDS[predicate], Literal(value)), graph)
-        for predicate in ("dateReportReceived", "dateReportRecorded", "incidentDate", "datePublished"):
-            self.assertIn((None, HDS[predicate], Literal("2024-02-29", datatype=XSD.date)), graph)
-        self.assertIn((incident, SCHEMA_ORG.description, Literal("test-short_desc")), graph)
-        location, = graph.objects(incident, HDS.hasLocation)
-        for predicate, value in [(GEO.lat, "23"), (GEO.long, "12")]:
-            self.assertIn((location, predicate, Literal(value, datatype=XSD.float)), graph)
-        for _, predicate, obj in graph:
-            if predicate in (GEO.lat, GEO.long, SCHEMA_ORG.description):
-                continue
-            self.assertTrue(predicate == RDF.type or str(predicate).startswith(str(HDS)))
-            if predicate == RDF.type:
-                self.assertTrue(str(obj).startswith(str(HDS)))
+        output = self.csv.with_suffix(".ttl")
+        convert(self.csv, output)
+        expected = Graph().parse(ROOT / "tests/fixtures/patch18-direct-release.ttl")
+        self.assertEqual(set(Graph().parse(output)), set(expected))
+        previous = output.read_bytes()
+        self.write(victim_age="131")
+        with self.assertRaisesRegex(ValueError, "Victim age"):
+            convert(self.csv, output)
+        self.assertEqual(output.read_bytes(), previous)
 
     def test_reviewer_release_correction_and_rejection(self):
         store = Dataset()
@@ -97,43 +73,6 @@ class DirectHDSTest(unittest.TestCase):
                 self.assertEqual(list(store.query(incident_counts_query())),
                                  [(URIRef("urn:test:direct"), Literal(1), Literal(expected))])
             self.assertEqual(post.call_count, 3)
-
-    def test_legacy_mapping_preserves_deployed_predicates(self):
-        self.write()
-        mapping = json.loads((ROOT / "config/direct-hds.json").read_text())
-        legacy = {str(SORD_FIELDS[role]): str(HDS[role]) for role in mapping["fieldTerms"]}
-        mapping["fieldTerms"] = legacy
-        path = self.csv.with_suffix(".json")
-        path.write_text(json.dumps(mapping))
-        with patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(path)):
-            graph = validated_graph(self.csv)
-            self.assertIn((None, HDS.description, Literal("test-short_desc")), graph)
-            self.assertIn((None, HDS.lat, Literal("23", datatype=XSD.float)), graph)
-            self.assertNotIn((None, GEO.lat, None), graph)
-            legacy["age"] = "urn:duplicate"
-            path.write_text(json.dumps(mapping))
-            with self.assertRaisesRegex(ValueError, "Duplicate"):
-                validated_graph(self.csv)
-
-    def test_both_modes_share_predicates_shapes_and_reporting(self):
-        self.write()
-        shapes = self.csv.with_suffix(".ttl")
-        shapes.write_text("""
-            @prefix sh: <http://www.w3.org/ns/shacl#> .
-            <urn:shape> a sh:PropertyShape ; sh:targetSubjectsOf <http://schema.org/description> ;
-                sh:path <http://schema.org/description> ; sh:maxLength 3 .
-        """)
-        for mode in ("direct-hds", "sord-cdm"):
-            with self.subTest(mode=mode), patch.dict(os.environ, SAFELINE_RELEASE_MODE=mode):
-                release = validated_graph(self.csv)
-                store = Dataset()
-                target = URIRef("urn:test:paired")
-                named = store.graph(target)
-                named += release
-                self.assertEqual(list(store.query(incident_counts_query())), [(target, Literal(1), Literal(2))])
-                with patch.dict(os.environ, HDS_SHARED_SHAPES=str(shapes)):
-                    with self.assertRaisesRegex(ValueError, "shared HDS"):
-                        validated_graph(self.csv)
 
     def test_incompatible_external_property_is_rejected(self):
         self.write()
