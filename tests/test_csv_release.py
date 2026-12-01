@@ -12,7 +12,6 @@ from rdflib import Graph, Literal, RDF, URIRef, XSD
 from csv_reports_to_rdf import BASE, convert, validated_graph
 from hds_mapping import SCHEMA, SAFELINE, GEO, HDS, ROOT
 from input_schema import current_input_schema
-from schema import CSV_HEADERS
 
 
 class ReleaseTest(unittest.TestCase):
@@ -27,7 +26,7 @@ class ReleaseTest(unittest.TestCase):
         output = self.csv.with_suffix(".ttl")
         source = fixture / "direct-release.csv"
         with source.open(newline="", encoding="utf-8") as data:
-            self.assertEqual(next(csv.reader(data)), CSV_HEADERS)
+            self.assertEqual(next(csv.reader(data)), list(current_input_schema()["properties"]))
         convert(source, output)
         expected = Graph().parse(fixture / "expected-release.ttl")
         self.assertEqual(set(Graph().parse(output)), set(expected))

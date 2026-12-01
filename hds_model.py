@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-from hds_mapping import CSV_FIELDS, ENTITY_LINKS, REUSED_PROPERTIES, SCHEMA, configured_path, load_profile
+from hds_mapping import ENTITY_LINKS, REUSED_PROPERTIES, SCHEMA, configured_path, load_profile
 from input_schema import generate_schema, load_shapes
 from dotenv import dotenv_values
 from rdflib import Graph, OWL, RDF, RDFS, SKOS, XSD
@@ -61,7 +61,9 @@ def check_profile(cdm, extension, profile, shapes):
         if (ranges or not standard_location) and ranges != {target_class}:
             raise ValueError(f"Incompatible direct HDS range for {role}")
 
-    for owner, role in CSV_FIELDS.values():
+    for binding in profile.fields.values():
+        owner = binding["entity"]
+        role = binding["term"]
         predicate = terms[role]
         kinds = set(graph.objects(predicate, RDF.type))
         external = predicate == REUSED_PROPERTIES.get(role)
@@ -77,8 +79,7 @@ def check_profile(cdm, extension, profile, shapes):
         if role == "victimCount" and ranges != {XSD.integer}:
             raise ValueError("The reporting query requires an integer victim count")
     # Check the scalar fields against SHACL before caching a candidate model.
-    generate_schema(graph, shapes, profile)
-    return graph
+    return graph, generate_schema(graph, shapes, profile)
 
 
 def model_setting(name):
@@ -93,13 +94,16 @@ def local_model(path, extension, profile, shapes):
     return check_profile(graph, extension, profile, shapes)
 
 
-def load_hds_model(source=None, *, profile=None, shapes=None):
-    """Prefer the configured source, then its cache; allow an offline cold start."""
-    if profile is None:
-        profile = load_profile()
-    if shapes is None:
-        local, shared = load_shapes(profile.terms)
-        shapes = local + shared
+def load_hds_model(source=None):
+    """Return the checked RDF vocabulary for inspection."""
+    profile = load_profile()
+    local, shared = load_shapes(profile.terms)
+    model, _ = load_model_and_schema(source, profile, local + shared)
+    return model
+
+
+def load_model_and_schema(source, profile, shapes):
+    """Select a compatible model and retain the schema used to check it."""
     extension_path = configured_path("SAFELINE_EXTENSION", DEFAULT_EXTENSION)
     extension = Graph().parse(extension_path, format="turtle")
     if source is None:

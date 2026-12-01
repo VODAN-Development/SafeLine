@@ -1,66 +1,15 @@
 import csv
-import math
-from datetime import date
-from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
-from rfc3339_validator import validate_rfc3339
 from pyshacl import validate
-from input_schema import generate_schema, load_shapes
+from input_schema import load_shapes
+from schema import parse_value
+from report_csv import ReportCsvError, read_header, read_records
 from hds_mapping import ENTITY_LINKS, GEO, SCHEMA, load_profile
-from hds_model import load_hds_model
+from hds_model import load_model_and_schema
 from rdflib import Graph, Literal, RDF, XSD, URIRef
 
 BASE = "http://fieldlab2.org/data/"
-
-
-def field_literal(column, value, definition):
-    """Convert a CSV cell to the datatype selected by the model."""
-    if definition.get("enum") is not None:
-        if definition["type"] == "string":
-            value = value.strip()
-            if not value:
-                return None
-            if value not in definition["enum"]:
-                raise ReleaseValidationError(f"{column} must be one of the configured choices.")
-    if column == "incident_time_range" and value == "Unknown":
-        return None
-    if definition["type"] == "boolean":
-        if value.lower() in ("true", "1"):
-            return Literal(True)
-        if value.lower() in ("false", "0"):
-            return Literal(False)
-        raise ReleaseValidationError(f"{column} must be a boolean.")
-    if definition.get("format") == "date-time":
-        # Match JSON Schema's date-time check and keep the source's fractional seconds.
-        timestamp = value.upper()
-        if not validate_rfc3339(timestamp):
-            raise ReleaseValidationError(f"{column} must be an RFC 3339 timestamp with a timezone.")
-        return Literal(timestamp, datatype=XSD.dateTime, normalize=False)
-    if definition.get("format") == "date":
-        try:
-            day = date.fromisoformat(value)
-            if day.isoformat() != value:
-                raise ValueError
-        except ValueError:
-            raise ReleaseValidationError(f"{column} must be a valid calendar date in YYYY-MM-DD format.") from None
-        return Literal(day)
-    if definition["type"] == "integer":
-        try:
-            number = Decimal(value)
-            if not number.is_finite() or number != number.to_integral_value():
-                raise ValueError
-        except (ValueError, InvalidOperation):
-            raise ReleaseValidationError(f"{column} must be a whole number.") from None
-        return Literal(int(number), datatype=XSD.integer)
-    if definition["type"] == "number":
-        try:
-            if not math.isfinite(float(value)):
-                raise ValueError
-        except ValueError:
-            raise ReleaseValidationError(f"{column.capitalize()} must be a finite number.") from None
-        return Literal(value, datatype=XSD.float)
-    return Literal(value)
 
 
 def csv_to_hds_graph(csv_file, profile, schema):
@@ -69,25 +18,8 @@ def csv_to_hds_graph(csv_file, profile, schema):
     prefixes = {"Location": "location_", "Victim": "victim_", "Perpetrator": "perp_", "Publication": "publication_"}
     with open(csv_file, newline="", encoding="utf-8-sig") as source:
         reader = csv.reader(source, strict=True)
-        headers = next(reader, [])
-        if "incident_id" not in headers:
-            raise ValueError("Missing incident_id column")
-        seen_headers = set()
-        for position, header in enumerate(headers, start=1):
-            if header in seen_headers:
-                raise ReleaseValidationError(f"Duplicate CSV column at position {position}.")
-            if header not in schema["properties"]:
-                raise ReleaseValidationError(f"Unrecognized or unapproved CSV column at position {position}.")
-            seen_headers.add(header)
-
-        for cells in reader:
-            if not cells:
-                continue
-            if len(cells) != len(headers):
-                raise ReleaseValidationError(
-                    f"CSV line {reader.line_num} has {len(cells)} values for {len(headers)} columns."
-                )
-            row = dict(zip(headers, cells))
+        headers = read_header(reader, schema["properties"])
+        for row in read_records(reader, headers):
             identifier = row.get("incident_id")
             if not identifier or not identifier.strip() or identifier in seen:
                 raise ValueError(f"Missing or duplicate incident ID on CSV line {reader.line_num}")
@@ -110,15 +42,28 @@ def csv_to_hds_graph(csv_file, profile, schema):
                 value = row.get(column)
                 if value is None or value == "":
                     continue
-                if value == "None" and definition["type"] in ("integer", "number"):
+                if value == definition.get("x-csv-missing"):
                     continue
-                literal = field_literal(column, value, definition)
-                if literal is None:
+                try:
+                    parsed = parse_value(column, value, definition)
+                except ValueError as exc:
+                    raise ReleaseValidationError(str(exc)) from exc
+                if parsed == "":
                     continue
+                if "enum" in definition and parsed not in definition["enum"]:
+                    raise ReleaseValidationError(f"{column} must be one of the configured choices.")
+                if parsed == definition.get("x-omit-from-rdf"):
+                    continue
+                datatype = URIRef(definition["x-rdf-datatype"])
+                # Keep string literals plain and retain sub-microsecond timestamp precision.
+                if datatype == XSD.string:
+                    literal = Literal(parsed)
+                else:
+                    literal = Literal(parsed, datatype=datatype, normalize=datatype != XSD.dateTime)
                 entity = URIRef(definition["x-rdf-class"])
                 predicate = URIRef(definition["x-rdf-property"])
                 graph.add((subjects[entity], predicate, literal))
-                if column == "violence_type" and str(literal) in profile.sexual_violence_categories:
+                if predicate == profile.terms.get("violenceType") and str(literal) in profile.sexual_violence_categories:
                     graph.add((incident, profile.terms["incidentDomain"], profile.terms["sexualViolence"]))
     return graph
 
@@ -136,10 +81,11 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     profile = load_profile()
     shapes, shared_shapes = load_shapes(profile.terms)
     combined = shapes + shared_shapes
-    model = load_hds_model(model_source, profile=profile, shapes=combined)
-    schema = generate_schema(model, combined, profile)
+    model, schema = load_model_and_schema(model_source, profile, combined)
     try:
         graph = csv_to_hds_graph(csv_file, profile, schema)
+    except ReportCsvError as exc:
+        raise ReleaseValidationError(str(exc)) from exc
     except csv.Error as exc:
         raise ReleaseValidationError("Malformed CSV quoting or field size.") from exc
     # Prefixes make exported Turtle readable without copying the ontology into the release.

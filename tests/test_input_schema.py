@@ -14,7 +14,23 @@ import app as web
 from csv_reports_to_rdf import validated_graph
 from hds_mapping import SAFELINE, HDS, ROOT
 from input_schema import current_input_schema
-from schema import CSV_HEADERS, validate_and_transform
+from html.parser import HTMLParser
+from werkzeug.datastructures import MultiDict
+from schema import validate_and_transform
+
+
+class RenderedForm(HTMLParser):
+    def __init__(self, response):
+        super().__init__()
+        self.fields = {}
+        self.feed(response.get_data(as_text=True))
+
+    def handle_starttag(self, tag, attributes):
+        attributes = dict(attributes)
+        if tag == "form":
+            self.action = attributes["action"]
+        if tag in ("input", "select", "textarea"):
+            self.fields[attributes["name"]] = (tag, attributes)
 
 
 class InputSchemaTest(unittest.TestCase):
@@ -34,13 +50,24 @@ class InputSchemaTest(unittest.TestCase):
 
     def approve_property(self, predicate, owner):
         settings = json.loads(self.mapping.read_text(encoding="utf-8"))
-        settings["additionalProperties"][str(predicate)] = owner
+        settings["fields"][str(predicate)] = {"term": str(predicate), "entity": owner}
         self.mapping.write_text(json.dumps(settings))
 
-    def test_schema_matches_static_form_and_is_deterministic(self):
+    def test_rendered_controls_match_the_generated_schema(self):
         schema = current_input_schema()
         Draft202012Validator.check_schema(schema)
-        self.assertEqual(list(schema["properties"]), CSV_HEADERS)
+        with patch.dict(web.app.config, SECRET_KEY="test"):
+            client = web.app.test_client()
+            with client.session_transaction() as session:
+                session["role"] = "reporter"
+            form = RenderedForm(client.get("/form"))
+        self.assertEqual(set(form.fields), set(schema["properties"]))
+        self.assertEqual(form.fields["short_desc"][0], "textarea")
+        self.assertEqual(form.fields["violence_type"][0], "select")
+        self.assertEqual(form.fields["victim_age"][1]["max"], "130")
+        self.assertEqual(form.fields["num_victims"][1]["value"], "1")
+        self.assertEqual(form.fields["incident_date"][1]["type"], "date")
+        self.assertIn("required", form.fields["incident_date"][1])
         self.assertEqual(json.dumps(schema), json.dumps(current_input_schema()))
         self.assertEqual(schema["properties"]["incident_date"]["format"], "date")
         self.assertEqual(schema["properties"]["victim_age"]["maximum"], 130)
@@ -78,10 +105,10 @@ class InputSchemaTest(unittest.TestCase):
         self.approve_property(HDS.privateScore, "Incident")
         self.assertIn((None, HDS.privateScore, Literal(7)), validated_graph(self.csv))
         self.model.write_text(original)
-        with self.assertRaisesRegex(ValueError, "approved data property"):
+        with self.assertRaisesRegex(ValueError, "required declaration"):
             validated_graph(self.csv)
         self.model.write_text(original + extension.replace("domain hds:Incident", "domain hds:Other"))
-        with self.assertRaisesRegex(ValueError, "different domain"):
+        with self.assertRaisesRegex(ValueError, "Incompatible direct HDS domain"):
             validated_graph(self.csv)
 
     def test_remote_removal_preserves_the_last_approved_property(self):
@@ -136,7 +163,8 @@ class InputSchemaTest(unittest.TestCase):
         self.assertIn("victim_age", schema["required"])
         self.assertEqual(schema["properties"]["victim_age"]["maximum"], 90)
         self.assertEqual(schema["properties"]["victim_gender"]["enum"], ["Female", "Unknown"])
-        _, errors = validate_and_transform({"incident_date": "2026-01-01", "victim_age": "91"})
+        data = MultiDict({"incident_date": "2026-01-01", "victim_age": "91"})
+        _, errors = validate_and_transform(data, schema)
         self.assertTrue(errors)
         self.csv.write_text("incident_id,victim_age\nTEST,91\n")
         with self.assertRaisesRegex(ValueError, "shared HDS"):
@@ -162,34 +190,38 @@ class InputSchemaTest(unittest.TestCase):
         value, = validated_graph(self.csv).objects(None, HDS.logged)
         self.assertEqual(str(value), "2026-11-26T10:30:00.123456789Z")
 
-    def test_required_release_property_can_be_supplied_after_static_capture(self):
+    def test_new_required_field_reaches_html_csv_and_rdf(self):
+        key = str(HDS.score)
         with self.model.open("a", encoding="utf-8") as model:
             model.write("\nhds:score a owl:DatatypeProperty ; rdfs:domain hds:Incident ; rdfs:range xsd:integer .")
-        self.approve_property(HDS.score, "Incident")
-        self.shapes.write_text("""
-            @prefix sh: <http://www.w3.org/ns/shacl#> .
-            @prefix hds: <urn:safeline:provisional:hds:> .
-            <urn:rule> sh:targetClass hds:Incident ; sh:path hds:score ; sh:minCount 1 .
-        """, encoding="utf-8")
-        self.assertIn(str(HDS.score), current_input_schema()["required"])
         with patch.object(web, "CSV_FILE", str(self.csv)), patch.dict(web.app.config, SECRET_KEY="test"):
             client = web.app.test_client()
             with client.session_transaction() as session:
                 session["role"] = "reporter"
-            response = client.post("/submit", data={"incident_id": "TEST", "incident_date": "2026-01-01"})
-            self.assertEqual(response.status_code, 200)
-        with self.assertRaisesRegex(ValueError, "shared HDS"):
-            validated_graph(self.csv)
+            old = RenderedForm(client.get("/form"))
+            self.assertNotIn(key, old.fields)
+            self.approve_property(HDS.score, "Incident")
+            self.shapes.write_text("""
+                @prefix sh: <http://www.w3.org/ns/shacl#> .
+                @prefix hds: <urn:safeline:provisional:hds:> .
+                <urn:rule> sh:targetClass hds:Incident ; sh:path hds:score ;
+                    sh:minCount 1 ; sh:minInclusive 0 ; sh:maxInclusive 10 .
+            """)
+            form = RenderedForm(client.get("/form"))
+            control = form.fields[key][1]
+            self.assertIn("required", control)
+            self.assertEqual((control["type"], control["min"], control["max"]), ("number", "0", "10"))
+            data = {"incident_id": "TEST", "incident_date": "2026-01-01"}
+            self.assertEqual(client.post(old.action, data=data).status_code, 409)
+            self.assertEqual(client.post(form.action, data=data).status_code, 400)
+            data[key] = "11"
+            self.assertEqual(client.post(form.action, data=data).status_code, 400)
+            self.assertFalse(self.csv.exists())
+            data[key] = "0"
+            self.assertEqual(client.post(form.action, data=data).status_code, 200)
         with self.csv.open(newline="", encoding="utf-8") as source:
-            record = next(csv.DictReader(source))
-        self.assertNotIn(str(HDS.score), record)
-        record[str(HDS.score)] = "7"
-        approved = self.csv.with_name("approved.csv")
-        with approved.open("w", newline="", encoding="utf-8") as output:
-            writer = csv.DictWriter(output, fieldnames=list(record))
-            writer.writeheader()
-            writer.writerow(record)
-        self.assertIn((None, HDS.score, Literal(7)), validated_graph(approved))
+            self.assertEqual(next(csv.DictReader(source))[key], "0")
+        self.assertIn((None, HDS.score, Literal(0)), validated_graph(self.csv))
 
     def test_unsupported_cardinality_blocks_generation(self):
         self.shapes.write_text("""

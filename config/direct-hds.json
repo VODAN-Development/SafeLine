@@ -5,5 +5,29 @@
   ],
   "namespace": "urn:safeline:provisional:hds:",
   "termOverrides": {},
-  "additionalProperties": {}
+  "fields": {
+    "org_id": {"entity": "Incident", "term": "organisationId", "section": "Report", "title": "Organisation ID"},
+    "input_by": {"entity": "Incident", "term": "inputBy", "section": "Report", "title": "Input by"},
+    "date_received": {"entity": "Incident", "term": "dateReportReceived", "section": "Report", "generate": "today"},
+    "date_recorded": {"entity": "Incident", "term": "dateReportRecorded", "section": "Report", "generate": "today"},
+    "country": {"entity": "Location", "term": "country"},
+    "state": {"entity": "Location", "term": "state"},
+    "town": {"entity": "Location", "term": "town"},
+    "village": {"entity": "Location", "term": "village"},
+    "camp": {"entity": "Location", "term": "camp"},
+    "latitude": {"entity": "Location", "term": "lat", "legacyMissing": "None"},
+    "longitude": {"entity": "Location", "term": "long", "legacyMissing": "None"},
+    "incident_date": {"entity": "Incident", "term": "incidentDate", "captureRequired": true},
+    "incident_time_range": {"entity": "Incident", "term": "temporal", "default": "Unknown", "omitFromRdf": "Unknown"},
+    "violence_type": {"entity": "Incident", "term": "violenceType", "default": "Other"},
+    "short_desc": {"entity": "Incident", "term": "description", "multiline": true, "title": "Short description"},
+    "num_victims": {"entity": "Incident", "term": "victimCount", "default": 1, "title": "Number of victims", "legacyMissing": "None"},
+    "victim_age": {"entity": "Victim", "term": "age", "legacyMissing": "None"},
+    "victim_gender": {"entity": "Victim", "term": "gender", "default": "Unknown"},
+    "num_perpetrators": {"entity": "Perpetrator", "term": "numberOfPerpetrators", "title": "Number of perpetrators", "legacyMissing": "None"},
+    "perp_affiliation": {"entity": "Perpetrator", "term": "affiliation", "title": "Perpetrator affiliation"},
+    "pub_type": {"entity": "Publication", "term": "publicationType", "title": "Publication type"},
+    "pub_date": {"entity": "Publication", "term": "datePublished", "title": "Publication date"},
+    "pub_link": {"entity": "Publication", "term": "url", "title": "Source link"}
+  }
 }

@@ -6,8 +6,9 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from rdflib import Graph, Literal, OWL, RDF, RDFS, SH, URIRef, XSD
-from hds_mapping import CSV_FIELDS, ENTITY_LINKS, configured_path, load_local_shapes, load_profile
+from jsonschema import Draft202012Validator
+from rdflib import Graph, Literal, RDF, RDFS, SH, URIRef, XSD
+from hds_mapping import ENTITY_LINKS, configured_path, load_local_shapes, load_profile
 
 JSON_TYPES = {XSD.string: "string", XSD.integer: "integer", XSD.float: "number", XSD.date: "string",
               XSD.dateTime: "string", XSD.boolean: "boolean"}
@@ -103,6 +104,7 @@ def field_schema(model, shapes, predicate, owner):
     if datatype not in JSON_TYPES:
         raise ValueError(f"Unsupported datatype {datatype} for {predicate}")
     field["type"] = JSON_TYPES[datatype]
+    field["x-rdf-datatype"] = str(datatype)
     if datatype == XSD.date:
         field["format"] = "date"
     if datatype == XSD.dateTime:
@@ -134,29 +136,28 @@ def check_shape_paths(shapes, terms):
 def generate_schema(model, shapes, profile):
     terms = profile.terms
     check_shape_paths(shapes, terms)
-    properties = {"incident_id": {"type": "string", "minLength": 1}}
+    properties = {"incident_id": {"type": "string", "minLength": 1, "title": "Incident ID",
+                                  "x-section": "Report", "x-generate": "incident-id"}}
     required = ["incident_id"]
-    for column, (entity, role) in CSV_FIELDS.items():
-        field, mandatory = field_schema(model, shapes, terms[role], terms[entity])
-        properties[column] = field
-        if mandatory:
+    for column, binding in profile.fields.items():
+        owner = binding["entity"]
+        role = binding["term"]
+        field, mandatory = field_schema(model, shapes, terms[role], terms[owner])
+        field.setdefault("title", binding.get("title", column.replace("_", " ").capitalize()))
+        field["x-section"] = binding.get("section", owner)
+        if binding.get("multiline") and field["type"] == "string":
+            field["x-multiline"] = True
+        if binding.get("generate") == "today" and field.get("format") == "date":
+            field["x-generate"] = "today"
+        if "default" in binding and Draft202012Validator(field).is_valid(binding["default"]):
+            field["default"] = binding["default"]
+        if "legacyMissing" in binding and field["type"] in ("integer", "number"):
+            field["x-csv-missing"] = binding["legacyMissing"]
+        if "omitFromRdf" in binding:
+            field["x-omit-from-rdf"] = binding["omitFromRdf"]
+        if mandatory or binding.get("captureRequired"):
             required.append(column)
-    # Start from local approval. A new declaration in the shared ontology
-    # cannot, by itself, add a field to a SafeLine release.
-    for predicate, entity in sorted(profile.additional_properties.items()):
-        owner = terms[entity]
-        kinds = set(model.objects(predicate, RDF.type))
-        if OWL.DatatypeProperty not in kinds or OWL.ObjectProperty in kinds or OWL.Class in kinds:
-            raise ValueError(f"Missing or incompatible approved data property: {predicate}")
-        if (predicate, OWL.deprecated, Literal(True)) in model:
-            raise ValueError(f"Deprecated approved property: {predicate}")
-        if set(model.objects(predicate, RDFS.domain)) != {owner}:
-            raise ValueError(f"Approved property has a different domain: {predicate}")
-        column = str(predicate)
-        field, mandatory = field_schema(model, shapes, predicate, owner)
         properties[column] = field
-        if mandatory:
-            required.append(column)
     return {"$schema": "https://json-schema.org/draft/2020-12/schema",
             "type": "object", "properties": properties, "required": required,
             "additionalProperties": False}
@@ -172,13 +173,13 @@ def load_shapes(terms):
 
 
 def current_input_schema():
-    from hds_model import load_hds_model
+    from hds_model import load_model_and_schema
 
     profile = load_profile()
     local, shared = load_shapes(profile.terms)
     shapes = local + shared
-    model = load_hds_model(profile=profile, shapes=shapes)
-    return generate_schema(model, shapes, profile)
+    _, schema = load_model_and_schema(None, profile, shapes)
+    return schema
 
 
 if __name__ == "__main__":

@@ -35,105 +35,48 @@
     <div class="card p-4 mx-auto" style="max-width: 900px;">
         <h4 class="mb-4">Submit New Incident Report</h4>
         
-        <form id="reportForm" method="post" action="{{ url_for('submit') }}">
+        <form id="reportForm" method="post" action="{{ url_for('submit', schema=version) }}">
+            {% for section, fields in sections.items() %}
             <div class="row g-3 mb-4">
-                <div class="col-12 section-title mt-4">Meta Data</div>
-                <div class="col-md-6">
-                    <label class="form-label">Incident ID</label>
-                    <input type="text" name="incident_id" class="form-control" placeholder="Leave blank to auto-generate">
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Org ID / Input By</label>
-                    <div class="input-group">
-                        <input type="text" name="org_id" class="form-control" placeholder="Org ID">
-                        <input type="text" name="input_by" class="form-control" placeholder="Reporter's Name">
-                    </div>
-                </div>
-
-                <div class="col-12 section-title mt-4">Incident Details</div>
-                <div class="col-md-4">
-                    <label class="form-label">Incident Date</label>
-                    <input type="date" name="incident_date" class="form-control" required>
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label">Time Range</label>
-                    <select name="incident_time_range" class="form-select">
-                        <option value="Unknown" selected>Unknown</option>
-                        <option value="Morning">Morning</option>
-                        <option value="Afternoon">Afternoon</option>
-                        <option value="Evening">Evening</option>
-                        <option value="Night">Night</option>
+                <div class="col-12 section-title mt-4">{{ section }}</div>
+                {% for name, field in fields.items() %}
+                {% set id = 'field-' ~ name %}
+                {% set mandatory = name in required and not field.get('x-generate') %}
+                <div class="{{ 'col-12' if field.get('x-multiline') else 'col-md-6' }}">
+                    <label class="form-label" for="{{ id }}">{{ field.title }}</label>
+                    {% if 'enum' in field or field.type == 'boolean' %}
+                    <select class="form-select" name="{{ name }}" id="{{ id }}" {% if mandatory %}required{% endif %}>
+                        <option value=""></option>
+                        {% for choice in field.get('enum', [true, false]) %}
+                        {% set value = choice|string|lower if choice is boolean else choice %}
+                        <option value="{{ value }}" {% if 'default' in field and choice == field.default %}selected{% endif %}>{{ value }}</option>
+                        {% endfor %}
                     </select>
+                    {% else %}
+                    {% set bounds %}
+                        {% if 'minimum' in field %} min="{{ field.minimum }}"{% endif %}
+                        {% if 'maximum' in field %} max="{{ field.maximum }}"{% endif %}
+                        {% if 'minLength' in field %} minlength="{{ field.minLength }}"{% endif %}
+                        {% if 'maxLength' in field %} maxlength="{{ field.maxLength }}"{% endif %}
+                        {% if mandatory %} required{% endif %}
+                    {% endset %}
+                    {% if field.get('x-multiline') and not field.get('format') %}
+                    <textarea class="form-control" rows="2" name="{{ name }}" id="{{ id }}" {{ bounds }}>{{ field.get('default', '') }}</textarea>
+                    {% else %}
+                    <input class="form-control" name="{{ name }}" id="{{ id }}" {{ bounds }}
+                        {% if field.type in ('integer', 'number') %}type="number" step="{{ '1' if field.type == 'integer' else 'any' }}"
+                        {% elif field.get('format') == 'date' %}type="date"
+                        {% else %}type="text"{% endif %}
+                        {% if field.get('format') == 'date-time' %}placeholder="2026-01-31T14:30:00Z"
+                        {% elif field.get('x-generate') == 'incident-id' %}placeholder="Leave blank to auto-generate"
+                        {% elif field.get('x-generate') == 'today' %}title="Defaults to today"{% endif %}
+                        value="{{ field.get('default', '') }}">
+                    {% endif %}
+                    {% endif %}
                 </div>
-                <div class="col-md-4">
-                    <label class="form-label">Violence Type</label>
-                    <select name="violence_type" class="form-select" required>
-                        <option value="Rape">Rape</option>
-                        <option value="Sexual Assault">Sexual Assault</option>
-                        <option value="Physical Harassment">Physical Harassment</option>
-                        <option value="Verbal Harassment">Verbal Harassment</option>
-                        <option value="Domestic Violence">Domestic Violence</option>
-                        <option value="Other" selected>Other</option>
-                    </select>
-                </div>
-                <div class="col-12">
-                    <label class="form-label">Short Description</label>
-                    <textarea name="short_desc" class="form-control" rows="2"></textarea>
-                </div>
-
-                <div class="col-12 section-title mt-4">Location</div>
-                <div class="col-md-6">
-                    <label class="form-label">Country / State</label>
-                    <div class="input-group">
-                        <input type="text" name="country" class="form-control" placeholder="Country">
-                        <input type="text" name="state" class="form-control" placeholder="State">
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Town / Village / Camp</label>
-                    <div class="input-group">
-                        <input type="text" name="town" class="form-control" placeholder="Town">
-                        <input type="text" name="village" class="form-control" placeholder="Village">
-                        <input type="text" name="camp" class="form-control" placeholder="Camp">
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Latitude</label>
-                    <input type="number" step="any" name="latitude" class="form-control" placeholder="e.g. 15.321">
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Longitude</label>
-                    <input type="number" step="any" name="longitude" class="form-control" placeholder="e.g. 32.541">
-                </div>
-
-                <div class="col-12 section-title mt-4">Victims & Perpetrators</div>
-                <div class="col-md-4">
-                    <label class="form-label">Number of Victims</label>
-                    <input type="number" name="num_victims" class="form-control" value="1">
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label">Victim Age</label>
-                    <input type="number" name="victim_age" class="form-control">
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label">Victim Gender</label>
-                    <select name="victim_gender" class="form-select">
-                        <option value="Unknown" selected>Unknown</option>
-                        <option value="Female">Female</option>
-                        <option value="Male">Male</option>
-                        <option value="Non-binary">Non-binary</option>
-                    </select>
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Number of Perpetrators</label>
-                    <input type="number" name="num_perpetrators" class="form-control">
-                </div>
-                <div class="col-md-6">
-                    <label class="form-label">Perpetrator Affiliation</label>
-                    <input type="text" name="perp_affiliation" class="form-control">
-                </div>
-
+                {% endfor %}
             </div>
+            {% endfor %}
 
             <button type="submit" id="submitBtn" class="btn btn-primary w-100 py-2 mt-2">
                 Submit Report Data

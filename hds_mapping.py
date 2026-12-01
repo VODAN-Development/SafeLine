@@ -20,6 +20,8 @@ REUSED_PROPERTIES = {"description": DCTERMS.description, "lat": GEO.lat, "long":
 
 def default_term(role, hds_namespace):
     """Resolve the vocabulary owner before applying any explicit profile override."""
+    if ":" in role:
+        return absolute_iri(role, "field property")
     if role in ("Incident", "incidentDomain", "sexualViolence", "victimCount"):
         return URIRef(str(hds_namespace) + role)
     if role == "Location":
@@ -30,33 +32,6 @@ def default_term(role, hds_namespace):
         return REUSED_PROPERTIES[role]
     return SAFELINE[role]
 
-
-# SafeLine owns the flat CSV column names and the entities that receive their values.
-CSV_FIELDS = {
-    "org_id": ("Incident", "organisationId"),
-    "input_by": ("Incident", "inputBy"),
-    "date_received": ("Incident", "dateReportReceived"),
-    "date_recorded": ("Incident", "dateReportRecorded"),
-    "country": ("Location", "country"),
-    "state": ("Location", "state"),
-    "town": ("Location", "town"),
-    "village": ("Location", "village"),
-    "camp": ("Location", "camp"),
-    "latitude": ("Location", "lat"),
-    "longitude": ("Location", "long"),
-    "incident_date": ("Incident", "incidentDate"),
-    "incident_time_range": ("Incident", "temporal"),
-    "violence_type": ("Incident", "violenceType"),
-    "short_desc": ("Incident", "description"),
-    "num_victims": ("Incident", "victimCount"),
-    "victim_age": ("Victim", "age"),
-    "victim_gender": ("Victim", "gender"),
-    "num_perpetrators": ("Perpetrator", "numberOfPerpetrators"),
-    "perp_affiliation": ("Perpetrator", "affiliation"),
-    "pub_type": ("Publication", "publicationType"),
-    "pub_date": ("Publication", "datePublished"),
-    "pub_link": ("Publication", "url"),
-}
 
 ENTITY_LINKS = {
     "Location": "hasLocation",
@@ -88,7 +63,7 @@ def absolute_iri(iri, role):
 class ReleaseProfile:
     terms: dict[str, URIRef]
     sexual_violence_categories: list[str]
-    additional_properties: dict[URIRef, str]
+    fields: dict[str, dict]
 
 
 def load_profile():
@@ -102,8 +77,22 @@ def load_profile():
     roles = {"Incident", "incidentDomain", "sexualViolence"}
     roles.update(ENTITY_LINKS)
     roles.update(ENTITY_LINKS.values())
-    for owner, role in CSV_FIELDS.values():
-        roles.add(role)
+    fields = settings.get("fields")
+    if not isinstance(fields, dict) or not fields or "additionalProperties" in settings:
+        raise ValueError("Configure all approved CSV bindings in fields")
+    field_roles = set()
+    for column, binding in fields.items():
+        if not column or column == "incident_id" or not isinstance(binding, dict):
+            raise ValueError(f"Invalid CSV binding: {column}")
+        if binding.get("entity") not in ["Incident", *ENTITY_LINKS]:
+            raise ValueError(f"Unknown entity for {column}")
+        role = binding.get("term")
+        if not isinstance(role, str) or not role or role in field_roles or role in roles:
+            raise ValueError(f"Invalid or duplicate property role for {column}")
+        field_roles.add(role)
+    roles.update(field_roles)
+    if "victimCount" not in field_roles:
+        raise ValueError("The aggregate requires a victimCount field")
     overrides = settings.get("termOverrides", {})
     if not isinstance(overrides, dict) or set(overrides) - roles:
         raise ValueError("Unknown or invalid term override")
@@ -119,19 +108,7 @@ def load_profile():
     categories = settings.get("sexualViolenceCategories")
     if not isinstance(categories, list):
         raise ValueError("Expected a list of sexual violence categories")
-    # Approval names both the exact property and the entity allowed to publish it.
-    additional = settings.get("additionalProperties", {})
-    if not isinstance(additional, dict):
-        raise ValueError("additionalProperties must map property IRIs to entity roles")
-    approved = {}
-    for name, owner in additional.items():
-        predicate = absolute_iri(name, "additional property")
-        if owner not in ["Incident", *ENTITY_LINKS]:
-            raise ValueError(f"Unknown entity role for {name}")
-        if predicate in terms.values():
-            raise ValueError(f"Property already has a SafeLine binding: {name}")
-        approved[predicate] = owner
-    return ReleaseProfile(terms, categories, approved)
+    return ReleaseProfile(terms, categories, fields)
 
 
 def load_local_shapes(terms):

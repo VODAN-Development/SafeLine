@@ -11,6 +11,8 @@ output.ttl
 
 # Data files (sensitive)
 reports.csv
+reports.csv.lock
+.reports.csv.*.tmp
 *.db
 *.sqlite
 

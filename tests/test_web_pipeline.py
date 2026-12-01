@@ -1,4 +1,4 @@
-"""Static report capture and reviewer publication through the Flask routes."""
+"""Model-driven report capture and reviewer publication through the Flask routes."""
 import csv
 import os
 import unittest
@@ -52,23 +52,35 @@ class WebPipelineTest(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertFalse(self.csv.exists())
 
-        previous = b"camp,incident_id\nprevious,TEST\n"
-        self.csv.write_bytes(previous)
-        response = self.client.post("/submit", data={"incident_date": "2026-01-01"})
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(self.csv.read_bytes(), previous)
+        for previous in [b"obsolete,incident_id\nprivate,TEST\n", b"camp,camp,incident_id\na,b,TEST",
+                         b"camp,incident_id\na,TEST,extra", b'camp,incident_id\n"unclosed']:
+            with self.subTest(previous=previous):
+                self.csv.write_bytes(previous)
+                response = self.client.post("/submit", data={"incident_date": "2026-01-01"})
+                self.assertEqual(response.status_code, 409)
+                self.assertEqual(self.csv.read_bytes(), previous)
 
-    def test_append_after_a_missing_final_newline(self):
+    def test_existing_csv_is_widened_by_name_without_changing_old_values(self):
         self.login("reporter", "report")
-        data = {"incident_id": "FIRST", "incident_date": "2026-01-01", "town": "Léiden"}
-        self.assertEqual(self.client.post("/submit", data=data).status_code, 200)
-        self.csv.write_bytes(self.csv.read_bytes().rstrip(b"\r\n"))
-        data["incident_id"] = "SECOND"
+        # Legacy file: different order, fewer fields, BOM, quoted newline and no final newline.
+        self.csv.write_bytes('\ufefftown,incident_id\r\n"Léiden,\nNL",FIRST'.encode("utf-8"))
+        data = {"incident_id": "SECOND", "incident_date": "2026-01-01", "town": "Léiden"}
         self.assertEqual(self.client.post("/submit", data=data).status_code, 200)
         with self.csv.open(newline="", encoding="utf-8") as source:
             records = list(csv.DictReader(source))
         self.assertEqual([row["incident_id"] for row in records], ["FIRST", "SECOND"])
-        self.assertEqual([row["town"] for row in records], ["Léiden", "Léiden"])
+        self.assertEqual([row["town"] for row in records], ["Léiden,\nNL", "Léiden"])
+
+    def test_busy_file_and_duplicate_id_preserve_existing_reports(self):
+        self.login("reporter", "report")
+        data = {"incident_id": "TEST", "incident_date": "2026-01-01"}
+        self.assertEqual(self.client.post("/submit", data=data).status_code, 200)
+        saved = self.csv.read_bytes()
+        self.assertEqual(self.client.post("/submit", data=data).status_code, 409)
+        self.csv.with_name(self.csv.name + ".lock").touch()
+        data["incident_id"] = "NEXT"
+        self.assertEqual(self.client.post("/submit", data=data).status_code, 409)
+        self.assertEqual(self.csv.read_bytes(), saved)
 
     def test_invalid_releases_stop_before_allegrograph_upload(self):
         self.login("reviewer", "review")
