@@ -1,0 +1,29 @@
+# Pipeline subset of the supplied HDS CDM map. The HDS namespace is provisional.
+@prefix hds: <urn:safeline:provisional:hds:> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix schema: <http://schema.org/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+hds:Incident a owl:Class .
+dcterms:Location a rdfs:Class .
+
+# The map uses both properties on incidents and on other classes.
+dcterms:description a rdf:Property .
+schema:location a rdf:Property .
+
+hds:incidentDomain a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range skos:Concept .
+
+hds:victimCount a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:integer .
+
+hds:incidentDomainScheme a skos:ConceptScheme ;
+    skos:hasTopConcept hds:sexualViolence .
+hds:sexualViolence a skos:Concept ;
+    skos:inScheme hds:incidentDomainScheme .

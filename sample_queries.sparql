@@ -1,51 +1,57 @@
 # Run each SELECT separately. These examples use the bundled HDS profile.
 # GRAPH ?release keeps counts separate for each AllegroGraph publication.
-# In Fuseki's default graph, remove GRAPH ?release and its enclosing braces
-# and remove ?release from SELECT, GROUP BY and ORDER BY.
 
 # Incidents by violence category
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:violenceType ?category . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:violenceType ?category . } }
 GROUP BY ?release ?category
 
 # Incidents by town
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
+PREFIX schema: <http://schema.org/>
 SELECT ?release ?town (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasLocation/hds:town ?town . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/safeline:town ?town . } }
 GROUP BY ?release ?town
 
 # Incidents by recorded victim gender. The CSV gives one gender per record,
 # so its incident-level victim count cannot be apportioned among individuals.
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasVictim/hds:gender ?gender . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasVictim/safeline:gender ?gender . } }
 GROUP BY ?release ?gender
 
 # Incidents by reported perpetrator affiliation
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?affiliation (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:hasPerpetrator/hds:affiliation ?affiliation . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasPerpetrator/safeline:affiliation ?affiliation . } }
 GROUP BY ?release ?affiliation
 
 # Incidents by calendar year
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
 GROUP BY ?release ?year
 ORDER BY ?release ?year
 
 # Incident details including incomplete records
 PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX safeline: <urn:safeline:extension:>
+PREFIX schema: <http://schema.org/>
 SELECT ?release ?incident ?date ?category ?town ?victims ?affiliation
 WHERE {
   GRAPH ?release {
     ?incident a hds:Incident .
-    OPTIONAL { ?incident hds:incidentDate ?date }
-    OPTIONAL { ?incident hds:violenceType ?category }
-    OPTIONAL { ?incident hds:hasLocation/hds:town ?town }
+    OPTIONAL { ?incident safeline:incidentDate ?date }
+    OPTIONAL { ?incident safeline:violenceType ?category }
+    OPTIONAL { ?incident schema:location/safeline:town ?town }
     OPTIONAL { ?incident hds:victimCount ?victims }
-    OPTIONAL { ?incident hds:hasPerpetrator/hds:affiliation ?affiliation }
+    OPTIONAL { ?incident safeline:hasPerpetrator/safeline:affiliation ?affiliation }
   }
 }
 LIMIT 100

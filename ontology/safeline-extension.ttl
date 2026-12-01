@@ -1,0 +1,110 @@
+@prefix hds: <urn:safeline:provisional:hds:> .
+@prefix safeline: <urn:safeline:extension:> .
+@prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix schema: <http://schema.org/> .
+
+# SafeLine records detail nodes for one report. Counts are stored on the incident.
+
+safeline:Victim a owl:Class .
+safeline:Perpetrator a owl:Class .
+safeline:Publication a owl:Class .
+
+# Links from an incident
+safeline:hasVictim a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range safeline:Victim .
+
+safeline:hasPerpetrator a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range safeline:Perpetrator .
+
+safeline:hasSource a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range safeline:Publication .
+
+# Incident details
+safeline:organisationId a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
+safeline:inputBy a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
+safeline:dateReportReceived a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:date .
+
+safeline:dateReportRecorded a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:date .
+
+safeline:incidentDate a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:date .
+
+safeline:temporal a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
+safeline:violenceType a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
+# Location
+safeline:country a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ;
+    rdfs:range xsd:string .
+
+safeline:state a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ;
+    rdfs:range xsd:string .
+
+safeline:town a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ;
+    rdfs:range xsd:string .
+
+safeline:village a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ;
+    rdfs:range xsd:string .
+
+safeline:camp a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ;
+    rdfs:range xsd:string .
+
+# Victim
+safeline:age a owl:DatatypeProperty ;
+    rdfs:domain safeline:Victim ;
+    rdfs:range xsd:integer .
+
+safeline:gender a owl:DatatypeProperty ;
+    rdfs:domain safeline:Victim ;
+    rdfs:range xsd:string .
+
+# Perpetrator
+safeline:numberOfPerpetrators a owl:DatatypeProperty ;
+    rdfs:domain safeline:Perpetrator ;
+    rdfs:range xsd:integer .
+
+safeline:affiliation a owl:DatatypeProperty ;
+    rdfs:domain safeline:Perpetrator ;
+    rdfs:range xsd:string .
+
+# Publication
+safeline:publicationType a owl:DatatypeProperty ;
+    rdfs:domain safeline:Publication ;
+    rdfs:range xsd:string .
+
+safeline:url a owl:DatatypeProperty ;
+    rdfs:domain safeline:Publication ;
+    rdfs:range xsd:string .
+
+# Local SHACL specifies the value types for these reused properties.
+schema:datePublished a rdf:Property .
+geo:lat a rdf:Property .
+geo:long a rdf:Property .

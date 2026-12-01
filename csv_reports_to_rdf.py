@@ -1,9 +1,10 @@
 import csv
 import math
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from urllib.parse import quote
 
+from rfc3339_validator import validate_rfc3339
 from pyshacl import validate
 from input_schema import generate_schema, load_shapes
 from hds_mapping import ENTITY_LINKS, GEO, SCHEMA, load_profile
@@ -31,13 +32,11 @@ def field_literal(column, value, definition):
             return Literal(False)
         raise ReleaseValidationError(f"{column} must be a boolean.")
     if definition.get("format") == "date-time":
-        try:
-            timestamp = datetime.fromisoformat(value)
-            if timestamp.tzinfo is None or "T" not in value:
-                raise ValueError
-        except ValueError:
-            raise ReleaseValidationError(f"{column} must be an ISO timestamp with a timezone.") from None
-        return Literal(timestamp)
+        # Match JSON Schema's date-time check and keep the source's fractional seconds.
+        timestamp = value.upper()
+        if not validate_rfc3339(timestamp):
+            raise ReleaseValidationError(f"{column} must be an RFC 3339 timestamp with a timezone.")
+        return Literal(timestamp, datatype=XSD.dateTime, normalize=False)
     if definition.get("format") == "date":
         try:
             day = date.fromisoformat(value)
@@ -66,8 +65,6 @@ def field_literal(column, value, definition):
 
 def csv_to_hds_graph(csv_file, profile, schema):
     graph = Graph()
-    graph.bind("schema", SCHEMA)
-    graph.bind("geo", GEO)
     seen = set()
     prefixes = {"Location": "location_", "Victim": "victim_", "Perpetrator": "perp_", "Publication": "publication_"}
     with open(csv_file, newline="", encoding="utf-8-sig") as source:
@@ -148,6 +145,9 @@ def validated_graph(csv_file, model_source=None, *, for_allegrograph=False):
     # Prefixes make exported Turtle readable without copying the ontology into the release.
     for prefix, namespace in model.namespaces():
         graph.bind(prefix, namespace)
+    graph.bind("data", BASE, replace=True)
+    graph.bind("geo", GEO, replace=True)
+    graph.bind("schema", SCHEMA, replace=True)
     if not graph:
         raise ValueError("Empty release")
     if shared_shapes:

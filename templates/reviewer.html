@@ -77,9 +77,6 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <h4 class="mb-0 fw-bold text-dark">Submitted Incidents</h4>
         <div>
-            <!-- <button id="convertUploadReviewer" class="btn btn-success btn-sm shadow-sm px-3 me-2">
-                Convert & Upload to Fuseki
-            </button> -->
             <button id="convertUploadAllegroGraph" class="btn btn-info btn-sm shadow-sm px-3">
                 Convert & Upload to AllegroGraph
             </button>
@@ -123,55 +120,46 @@
 </div>
 
 <script>
-function handleUpload(btnId, url) {
-    const btn = document.getElementById(btnId);
-    const statusEl = document.getElementById('convertStatusReviewer');
-    
-    if(!btn) return;
+const btn = document.getElementById('convertUploadAllegroGraph');
+const statusEl = document.getElementById('convertStatusReviewer');
 
-    btn.addEventListener('click', function () {
-        btn.disabled = true;
-        const originalText = btn.textContent;
-        statusEl.textContent = 'Converting and uploading...';
-        statusEl.className = 'ms-2 text-warning';
+btn.addEventListener('click', function () {
+    btn.disabled = true;
+    const originalText = btn.textContent;
+    statusEl.textContent = 'Converting and uploading...';
+    statusEl.className = 'ms-2 text-warning';
 
-        fetch(url, {
-            method: 'POST',
-            headers: {
-                'X-Requested-With': 'XMLHttpRequest'
-            }
-        }).then(async (resp) => {
-            let data;
-            try {
-                data = await resp.json();
-            } catch (e) {
-                data = {success: false, message: 'Invalid response from server'};
-            }
-            if (data.success) {
-                statusEl.textContent = 'Done: ' + data.message;
-                statusEl.className = 'ms-2 text-success';
-            } else {
-                statusEl.textContent = 'Error: ' + (data.message || 'Unknown error');
-                statusEl.className = 'ms-2 text-danger';
-            }
-        }).catch((err) => {
-            statusEl.textContent = 'Request failed: ' + err;
+    fetch('{{ url_for("convert_and_upload_allegrograph") }}', {
+        method: 'POST',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+        }
+    }).then(async (resp) => {
+        let data;
+        try {
+            data = await resp.json();
+        } catch (e) {
+            data = {success: false, message: 'Invalid response from server'};
+        }
+        if (data.success) {
+            statusEl.textContent = 'Done: ' + data.message;
+            statusEl.className = 'ms-2 text-success';
+        } else {
+            statusEl.textContent = 'Error: ' + (data.message || 'Unknown error');
             statusEl.className = 'ms-2 text-danger';
-        }).finally(() => {
-            btn.disabled = false;
-            setTimeout(() => {
-                if(statusEl.classList.contains('text-success')) {
-                    statusEl.textContent = '';
-                }
-            }, 5000);
-        });
+        }
+    }).catch((err) => {
+        statusEl.textContent = 'Request failed: ' + err;
+        statusEl.className = 'ms-2 text-danger';
+    }).finally(() => {
+        btn.disabled = false;
+        setTimeout(() => {
+            if(statusEl.classList.contains('text-success')) {
+                statusEl.textContent = '';
+            }
+        }, 5000);
     });
-}
-
-// Initialize handlers
-handleUpload('convertUploadReviewer', '{{ url_for("convert_and_upload") }}');
-handleUpload('convertUploadAllegroGraph', '{{ url_for("convert_and_upload_allegrograph") }}');
-
+});
 </script>
 
 </body>

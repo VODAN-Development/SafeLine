@@ -1,149 +1,222 @@
+"""Model sources, cache behaviour and compatibility with SafeLine's mapping."""
+import json
 import os
 import unittest
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.response import addinfourl
 
-from rdflib import Namespace, RDF, OWL, SKOS
+from rdflib import Dataset, Graph, Literal, OWL, RDF, RDFS, SKOS, URIRef, XSD
 from rdflib.compare import isomorphic
 
-from hds_model import DEFAULT_MODEL, load_hds_model
+from csv_reports_to_rdf import validated_graph
+from hds_mapping import SAFELINE, GEO, HDS, ROOT, incident_counts_query
+from hds_model import DEFAULT_EXTENSION, DEFAULT_MODEL, load_hds_model
 
-HDS = Namespace("urn:safeline:provisional:hds:")
+MODEL_URL = "https://example.invalid/repo/model.ttl"
 
 
-class ModelTest(unittest.TestCase):
+def turtle_response(content):
+    """urlopen reads bytes and supplies the base URL for relative RDF terms."""
+    return addinfourl(BytesIO(content), {}, MODEL_URL)
+
+
+class ModelSourceTest(unittest.TestCase):
     def setUp(self):
-        config = patch.dict("os.environ", HDS_MODEL_SOURCE="", HDS_MODEL_FALLBACK="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES="")
-        config.start()
-        self.addCleanup(config.stop)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.cache = self.root / "cache"
+        self.enterContext(patch.dict(os.environ, HDS_MODEL_SOURCE="", SAFELINE_EXTENSION="", HDS_MODEL_FALLBACK="",
+                                     HDS_MODEL_CACHE_DIR=str(self.cache),
+                                     SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""))
+        self.original = DEFAULT_MODEL.read_bytes()
 
-    def test_provisional_terms(self):
-        graph = load_hds_model()
-        self.assertIn((HDS.Incident, RDF.type, OWL.Class), graph)
-        self.assertIn((HDS.sexualViolence, RDF.type, SKOS.Concept), graph)
+    def test_bundled_vocabularies_have_separate_owners(self):
+        cdm = Graph().parse(DEFAULT_MODEL)
+        extension = Graph().parse(DEFAULT_EXTENSION)
+        self.assertIn((HDS.Incident, RDF.type, OWL.Class), cdm)
+        self.assertIn((SAFELINE.Victim, RDF.type, OWL.Class), extension)
+        for subject in cdm.subjects():
+            self.assertFalse(str(subject).startswith(str(SAFELINE)), subject)
+        for subject in extension.subjects():
+            self.assertFalse(str(subject).startswith(str(HDS)), subject)
+        self.assertTrue(isomorphic(load_hds_model(), cdm + extension))
 
-    def test_raw_git_response_matches_local_model(self):
-        url = "https://example.org/repo/revision/model.ttl"
-        response = BytesIO(DEFAULT_MODEL.read_bytes())
-        response.geturl = lambda: url
-        with TemporaryDirectory() as directory, patch.dict("os.environ", HDS_MODEL_CACHE_DIR=directory), \
-             patch("hds_model.urlopen", return_value=response) as fetch:
-            self.assertTrue(isomorphic(load_hds_model(url), load_hds_model()))
-        fetch.assert_called_once_with(url, timeout=10)
+    def test_remote_updates_keep_the_last_compatible_model(self):
+        updated = self.original + b"\nhds:Extra a owl:Class ."
+        with patch("hds_model.urlopen", return_value=turtle_response(self.original)) as fetch:
+            first = load_hds_model(MODEL_URL)
+            fetch.assert_called_once_with(MODEL_URL, timeout=10)
+        self.assertTrue(isomorphic(first, load_hds_model()))
+        self.assertIn((HDS.Incident, RDF.type, OWL.Class), first)
+        self.assertIn((HDS.sexualViolence, RDF.type, SKOS.Concept), first)
+        self.assertNotIn((HDS.Extra, RDF.type, OWL.Class), first)
 
-    def test_remote_cache_reads_project_env_and_process_override(self):
-        url = "https://example.org/model.ttl"
-        with TemporaryDirectory() as directory, patch("hds_mapping.ROOT", Path(directory)):
-            root = Path(directory)
-            (root / ".env").write_text("HDS_MODEL_CACHE_DIR=cache-from-file\n")
-            with patch.dict(os.environ, SAFELINE_DIRECT_MAPPING=str(DEFAULT_MODEL.parent.parent / "config/direct-hds.json")):
-                os.environ.pop("HDS_MODEL_CACHE_DIR", None)
-                for cache in ("cache-from-file", "cache-from-process"):
-                    if cache == "cache-from-process":
-                        os.environ["HDS_MODEL_CACHE_DIR"] = cache
-                    response = BytesIO(DEFAULT_MODEL.read_bytes())
-                    response.geturl = lambda: url
-                    with patch("hds_model.urlopen", return_value=response):
-                        load_hds_model(url)
-                    self.assertEqual(len(list((root / cache).glob("*.nt"))), 1)
+        with patch("hds_model.urlopen", return_value=turtle_response(updated)):
+            accepted = load_hds_model(MODEL_URL)
+        self.assertIn((HDS.Extra, RDF.type, OWL.Class), accepted)
 
-    def test_missing_local_model_raises(self):
-        with TemporaryDirectory() as directory:
+        for invalid in (b"not turtle!", updated.replace(b"hds:victimCount", b"hds:count"),
+                        updated.replace(b"xsd:integer", b"xsd:string")):
+            with patch("hds_model.urlopen", return_value=turtle_response(invalid)):
+                self.assertTrue(isomorphic(accepted, load_hds_model(MODEL_URL)))
+        with patch("hds_model.urlopen", side_effect=TimeoutError):
+            self.assertTrue(isomorphic(accepted, load_hds_model(MODEL_URL)))
+
+    def test_cached_cdm_uses_the_current_local_extension(self):
+        extension = self.root / "extension.ttl"
+        extension.write_bytes(DEFAULT_EXTENSION.read_bytes())
+        os.environ["SAFELINE_EXTENSION"] = str(extension)
+        with patch("hds_model.urlopen", return_value=turtle_response(self.original)):
+            model = load_hds_model(MODEL_URL)
+        self.assertIn((SAFELINE.town, RDFS.range, XSD.string), model)
+        cache_file, = self.cache.glob("*.nt")
+        self.assertTrue(isomorphic(Graph().parse(cache_file), Graph().parse(DEFAULT_MODEL)))
+
+        local = Graph().parse(extension)
+        local.set((SAFELINE.town, RDFS.range, XSD.integer))
+        local.serialize(extension, format="turtle")
+        with patch("hds_model.urlopen", side_effect=TimeoutError):
+            model = load_hds_model(MODEL_URL)
+            self.assertEqual(set(model.objects(SAFELINE.town, RDFS.range)), {XSD.integer})
+            local.remove((SAFELINE.town, RDF.type, OWL.DatatypeProperty))
+            local.serialize(extension, format="turtle")
+            with self.assertRaisesRegex(ValueError, "required declaration for town"):
+                load_hds_model(MODEL_URL)
+
+    def test_offline_cache_is_specific_to_its_source(self):
+        csv_file = self.root / "release.csv"
+        csv_file.write_text("incident_id,num_victims\nTEST,2\n")
+        with patch("hds_model.urlopen", return_value=turtle_response(self.original)):
+            initial = validated_graph(csv_file, MODEL_URL)
+        os.environ["HDS_MODEL_FALLBACK"] = str(self.root / "missing.ttl")
+        with patch("hds_model.urlopen", side_effect=TimeoutError):
+            self.assertTrue(isomorphic(initial, validated_graph(csv_file, MODEL_URL)))
             with self.assertRaises(FileNotFoundError):
-                load_hds_model(Path(directory) / "missing.ttl")
+                validated_graph(csv_file, MODEL_URL + "?other")
 
-    def test_offline_cold_start_uses_default_fallback(self):
-        with TemporaryDirectory() as directory, patch.dict("os.environ", HDS_MODEL_CACHE_DIR=directory), \
-             patch("hds_model.urlopen", side_effect=TimeoutError):
-            self.assertTrue(isomorphic(load_hds_model("https://example.org/model.ttl"), load_hds_model()))
-            self.assertEqual(list(Path(directory).iterdir()), [])
+    def test_cold_start_uses_fallback_only_for_unavailable_sources(self):
+        with patch("hds_model.urlopen", side_effect=TimeoutError):
+            self.assertTrue(isomorphic(load_hds_model(MODEL_URL), load_hds_model()))
+        self.assertFalse(self.cache.exists())
 
-    def test_update_sequence_survives_incompatible_and_unavailable_git(self):
-        url = "https://example.org/repo/main/model.ttl"
-        original = DEFAULT_MODEL.read_bytes()
-        updated = original + b"\nhds:Extra a owl:Class ."
-        candidates = [original, updated, updated.replace(b"hds:victimCount", b"hds:count"),
-                      updated.replace(b"xsd:integer", b"xsd:string"), b"not turtle!", TimeoutError()]
+        for payload in (b"not turtle!", b"<urn:x> a <urn:y> ."):
+            with patch("hds_model.urlopen", return_value=turtle_response(payload)):
+                with self.assertRaises(ValueError):
+                    load_hds_model(MODEL_URL)
+        with self.assertRaises(FileNotFoundError):
+            load_hds_model(self.root / "missing.ttl")
 
-        def fetch(location, timeout):
-            value = candidates.pop(0)
-            if isinstance(value, Exception):
-                raise value
-            response = BytesIO(value)
-            response.geturl = lambda: location
-            return response
+    def test_project_env_fallback_recovery_and_process_overrides(self):
+        # Resolve .env and relative paths in an isolated project.
+        self.enterContext(patch("hds_model.PROJECT_ROOT", self.root))
+        self.enterContext(patch("hds_mapping.ROOT", self.root))
+        os.environ["SAFELINE_DIRECT_MAPPING"] = str(ROOT / "config/direct-hds.json")
+        for key in ("HDS_MODEL_SOURCE", "HDS_MODEL_FALLBACK", "HDS_MODEL_CACHE_DIR"):
+            del os.environ[key]
+        (self.root / ".env").write_text(f"HDS_MODEL_SOURCE={MODEL_URL}\nHDS_MODEL_FALLBACK=local.ttl\n"
+                                         "HDS_MODEL_CACHE_DIR=file-cache\n")
+        fallback = self.root / "local.ttl"
+        fallback.write_bytes(self.original + b"\nhds:Local a owl:Class .")
+        with patch("hds_model.urlopen", side_effect=TimeoutError) as fetch:
+            self.assertIn((HDS.Local, RDF.type, OWL.Class), load_hds_model())
+            fetch.assert_called_once_with(MODEL_URL, timeout=10)
+            fallback.write_text("<urn:x> a <urn:y> .")
+            with self.assertRaisesRegex(ValueError, "required declaration"):
+                load_hds_model()
 
-        with TemporaryDirectory() as directory, patch.dict("os.environ", HDS_MODEL_CACHE_DIR=directory), \
-             patch("hds_model.urlopen", side_effect=fetch):
-            self.assertNotIn((HDS.Extra, RDF.type, OWL.Class), load_hds_model(url))
-            accepted = load_hds_model(url)
-            self.assertIn((HDS.Extra, RDF.type, OWL.Class), accepted)
-            for _ in range(4):
-                self.assertTrue(isomorphic(accepted, load_hds_model(url)))
-            self.assertEqual(len(list(Path(directory).glob("*.nt"))), 1)
+        for directory in ("file-cache", "process-cache"):
+            if directory == "process-cache":
+                os.environ["HDS_MODEL_CACHE_DIR"] = directory
+            with patch("hds_model.urlopen", return_value=turtle_response(self.original)):
+                self.assertNotIn((HDS.Local, RDF.type, OWL.Class), load_hds_model())
+            self.assertEqual(len(list((self.root / directory).glob("*.nt"))), 1)
 
-    def test_normal_conversion_uses_only_its_own_accepted_source(self):
-        from csv_reports_to_rdf import validated_graph
 
-        url = "https://example.org/a/model.ttl"
-        response = BytesIO(DEFAULT_MODEL.read_bytes())
-        response.geturl = lambda: url
-        with TemporaryDirectory() as directory, patch.dict("os.environ", HDS_MODEL_CACHE_DIR=directory):
-            csv_file = Path(directory) / "synthetic.csv"
-            csv_file.write_text("incident_id,num_victims\nTEST,2\n")
-            with patch("hds_model.urlopen", return_value=response):
-                initial = validated_graph(csv_file, url)
-            with patch("hds_model.urlopen", side_effect=TimeoutError):
-                self.assertTrue(isomorphic(initial, validated_graph(csv_file, url)))
-                self.assertIn((None, HDS.victimCount, None), initial)
-                with patch.dict("os.environ", HDS_MODEL_FALLBACK=str(Path(directory) / "missing.ttl")):
-                    with self.assertRaises(FileNotFoundError):
-                        validated_graph(csv_file, url + "?other")
+class MappingTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.csv = root / "release.csv"
+        self.csv.write_text("incident_id,num_victims,violence_type,victim_age\nTEST,3,Sexual Assault,35\n")
+        self.model = root / "model.ttl"
+        self.extension = root / "extension.ttl"
+        self.extension.write_bytes(DEFAULT_EXTENSION.read_bytes())
+        self.mapping = root / "mapping.json"
+        self.profile = json.loads((ROOT / "config/direct-hds.json").read_text(encoding="utf-8"))
+        self.mapping.write_text(json.dumps(self.profile))
+        self.model.write_bytes(DEFAULT_MODEL.read_bytes())
+        self.enterContext(patch.dict(os.environ, HDS_MODEL_SOURCE=str(self.model), SAFELINE_EXTENSION=str(self.extension), HDS_SHARED_SHAPES="",
+                                     SAFELINE_DIRECT_MAPPING=str(self.mapping), HDS_MODEL_CACHE_DIR=str(root)))
 
-    def test_configured_fallback_and_recovery(self):
-        url = "https://example.org/branch/model.ttl"
-        with TemporaryDirectory() as directory:
-            fallback = Path(directory) / "fallback.ttl"
-            fallback.write_bytes(DEFAULT_MODEL.read_bytes() + b"\nhds:Local a owl:Class .")
-            with patch.dict("os.environ", HDS_MODEL_SOURCE=url, HDS_MODEL_FALLBACK=str(fallback),
-                            HDS_MODEL_CACHE_DIR=directory):
-                with patch("hds_model.urlopen", side_effect=TimeoutError):
-                    self.assertIn((HDS.Local, RDF.type, OWL.Class), load_hds_model())
-                    fallback.write_text("<urn:x> a <urn:y> .")
-                    with self.assertRaisesRegex(ValueError, "required declaration"):
-                        load_hds_model()
-                response = BytesIO(DEFAULT_MODEL.read_bytes())
-                response.geturl = lambda: url
-                with patch("hds_model.urlopen", return_value=response):
-                    recovered = load_hds_model()
-                self.assertNotIn((HDS.Local, RDF.type, OWL.Class), recovered)
-                with patch("hds_model.urlopen", side_effect=TimeoutError):
-                    self.assertTrue(isomorphic(load_hds_model(), recovered))
+    def test_custom_terms_drive_conversion_reporting_and_shapes(self):
+        terms = {"Incident": "urn:events:Report", "victimCount": "urn:metrics:people",
+                 "incidentDomain": "urn:events:category", "sexualViolence": "urn:codes:SV",
+                 "age": "urn:metrics:age"}
+        self.profile["termOverrides"].update(terms)
+        self.mapping.write_text(json.dumps(self.profile))
+        # Replace the same term wherever it occurs, including domains and ranges.
+        renamed = {HDS.Incident: URIRef(terms["Incident"]), HDS.victimCount: URIRef(terms["victimCount"]),
+                   HDS.incidentDomain: URIRef(terms["incidentDomain"]), HDS.sexualViolence: URIRef(terms["sexualViolence"]),
+                   SAFELINE.age: URIRef(terms["age"])}
+        for path in (self.model, self.extension):
+            model = Graph()
+            for subject, predicate, value in Graph().parse(path):
+                model.add((renamed.get(subject, subject), renamed.get(predicate, predicate), renamed.get(value, value)))
+            model.serialize(path, format="turtle")
 
-    def test_incompatible_remote_without_cache_fails_closed(self):
-        url = "https://example.org/model.ttl"
-        with TemporaryDirectory() as directory, patch.dict("os.environ", HDS_MODEL_CACHE_DIR=directory):
-            for payload in (b"not turtle!", b"<urn:x> a <urn:y> ."):
-                response = BytesIO(payload)
-                response.geturl = lambda: url
-                with patch("hds_model.urlopen", return_value=response), self.assertRaises(ValueError):
-                    load_hds_model(url)
+        release = validated_graph(self.csv)
+        incident, = release.subjects(RDF.type, URIRef("urn:events:Report"))
+        self.assertIn((incident, URIRef("urn:events:category"), URIRef("urn:codes:SV")), release)
+        self.assertNotIn((incident, RDF.type, HDS.Incident), release)
+        self.assertIn((None, URIRef("urn:metrics:age"), Literal(35)), release)
+        store = Dataset()
+        target = URIRef("urn:test:release")
+        named_graph = store.graph(target)
+        for triple in release:
+            named_graph.add(triple)
+        self.assertEqual(list(store.query(incident_counts_query())), [(target, Literal(1), Literal(3))])
 
-    def test_release_reads_project_env_and_relative_fallback(self):
-        from csv_reports_to_rdf import validated_graph
+        self.csv.write_text("incident_id,num_victims,victim_age\nTEST,3,131\n")
+        with self.assertRaisesRegex(ValueError, "Victim age"):
+            validated_graph(self.csv)
+        self.csv.write_text("incident_id,num_victims,victim_age\nTEST,3,35\n")
+        shapes = self.model.with_name("shared.ttl")
+        shapes.write_text("""
+            @prefix sh: <http://www.w3.org/ns/shacl#> .
+            <urn:rule> sh:targetClass <urn:events:Report> ; sh:path <urn:metrics:people> ; sh:maxInclusive 2 .
+        """)
+        os.environ["HDS_SHARED_SHAPES"] = str(shapes)
+        with self.assertRaisesRegex(ValueError, "shared HDS"):
+            validated_graph(self.csv)
 
-        with TemporaryDirectory() as directory, patch("hds_model.PROJECT_ROOT", Path(directory)):
-            root = Path(directory)
-            (root / ".env").write_text("HDS_MODEL_SOURCE=https://example.org/model.ttl\n"
-                                       "HDS_MODEL_FALLBACK=approved.ttl\n")
-            (root / "approved.ttl").write_bytes(DEFAULT_MODEL.read_bytes())
-            csv_file = root / "release.csv"
-            csv_file.write_text("incident_id,num_victims\nTEST,2\n")
-            with patch.dict(os.environ, HDS_MODEL_CACHE_DIR=directory):
-                del os.environ["HDS_MODEL_SOURCE"], os.environ["HDS_MODEL_FALLBACK"]
-                with patch("hds_model.urlopen", side_effect=TimeoutError) as fetch:
-                    graph = validated_graph(csv_file)
-                fetch.assert_called_once_with("https://example.org/model.ttl", timeout=10)
-                self.assertIn((None, HDS.victimCount, None), graph)
+    def test_invalid_mapping_terms_block_release(self):
+        for role, iri in [("victimCount", "relative"), ("age", "urn:undeclared:age"),
+                          ("victimCount", str(HDS.Incident)), ("extra", "urn:unused")]:
+            with self.subTest(role=role, iri=iri):
+                overrides = dict(self.profile["termOverrides"])
+                overrides[role] = iri
+                profile = self.profile.copy()
+                profile["termOverrides"] = overrides
+                self.mapping.write_text(json.dumps(profile))
+                with self.assertRaises(ValueError):
+                    validated_graph(self.csv)
+
+    def test_deprecated_terms_and_incompatible_ranges_block_release(self):
+        for triple in [(SAFELINE.age, OWL.deprecated, Literal(True)), (GEO.lat, RDFS.range, XSD.date),
+                       (SAFELINE.age, RDFS.range, XSD.string)]:
+            with self.subTest(triple=triple):
+                model = Graph().parse(DEFAULT_EXTENSION)
+                model.set(triple)
+                model.serialize(self.extension, format="turtle")
+                with self.assertRaises(ValueError):
+                    validated_graph(self.csv)
+
+    def test_cache_is_checked_against_the_current_mapping(self):
+        with patch("hds_model.urlopen", return_value=turtle_response(self.model.read_bytes())):
+            load_hds_model(MODEL_URL)
+        self.profile["termOverrides"]["victimCount"] = "urn:metrics:missing"
+        self.mapping.write_text(json.dumps(self.profile))
+        with patch("hds_model.urlopen", side_effect=TimeoutError):
+            with self.assertRaisesRegex(ValueError, "required declaration"):
+                load_hds_model(MODEL_URL)

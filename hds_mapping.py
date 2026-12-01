@@ -6,14 +6,29 @@ from pathlib import Path
 import re
 
 from dotenv import dotenv_values
-from rdflib import Graph, Namespace, URIRef
+from rdflib import DCTERMS, Graph, Namespace, URIRef
 
 ROOT = Path(__file__).resolve().parent
 HDS = Namespace("urn:safeline:provisional:hds:")
+SAFELINE = Namespace("urn:safeline:extension:")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
-REUSED_PROPERTIES = {"description": SCHEMA.description, "lat": GEO.lat, "long": GEO.long}
+REUSED_PROPERTIES = {"description": DCTERMS.description, "lat": GEO.lat, "long": GEO.long,
+                     "datePublished": SCHEMA.datePublished}
+
+
+def default_term(role, hds_namespace):
+    """Resolve the vocabulary owner before applying any explicit profile override."""
+    if role in ("Incident", "incidentDomain", "sexualViolence", "victimCount"):
+        return URIRef(str(hds_namespace) + role)
+    if role == "Location":
+        return DCTERMS.Location
+    if role == "hasLocation":
+        return SCHEMA.location
+    if role in REUSED_PROPERTIES:
+        return REUSED_PROPERTIES[role]
+    return SAFELINE[role]
 
 
 # SafeLine owns the flat CSV column names and the entities that receive their values.
@@ -94,7 +109,7 @@ def load_profile():
         raise ValueError("Unknown or invalid term override")
     terms = {}
     for role in sorted(roles):
-        iri = REUSED_PROPERTIES.get(role, str(namespace) + role)
+        iri = default_term(role, namespace)
         if role in overrides:
             iri = overrides[role]
         terms[role] = absolute_iri(iri, role)
@@ -121,12 +136,11 @@ def load_profile():
 
 def load_local_shapes(terms):
     """Translate the objects of local shape statements to the selected field terms."""
-    path = Path(__file__).with_name("ontology") / "safeline-shapes-v1.ttl"
+    path = Path(__file__).with_name("ontology") / "safeline-shapes.ttl"
     template = Graph().parse(path, format="turtle")
     replacements = {}
     for role, target in terms.items():
-        default_term = REUSED_PROPERTIES.get(role, HDS[role])
-        replacements[default_term] = target
+        replacements[default_term(role, HDS)] = target
 
     shapes = Graph()
     for subject, predicate, value in template:

@@ -12,10 +12,6 @@ from schema import CSV_HEADERS, validate_and_transform
 # Load environment variables from .env
 load_dotenv()
 
-FUSEKI_BASE = os.getenv("FUSEKI_BASE", "http://localhost:3030")
-FUSEKI_ADMIN_USER = os.getenv("FUSEKI_ADMIN_USER")
-FUSEKI_ADMIN_PASSWORD = os.getenv("FUSEKI_ADMIN_PASSWORD")
-
 AG_BASE_URL = os.getenv("AG_BASE_URL")
 AG_REPO = os.getenv("AG_REPO")
 AG_USER = os.getenv("AG_USER")
@@ -95,7 +91,13 @@ def submit():
     if "role" not in session or session["role"] != "reporter":
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    # Schema-driven validation and transformation
+    # Each static CSV column can hold one value. Check before get() picks the first.
+    for field, values in request.form.lists():
+        if field not in CSV_HEADERS:
+            return jsonify(success=False, message="Unrecognized reporting field."), 400
+        if len(values) != 1:
+            return jsonify(success=False, message=f"Multiple values supplied for {field}."), 400
+
     try:
         validated, errors = validate_and_transform(request.form)
     except Exception:
@@ -116,12 +118,20 @@ def submit():
     # Check if the file is missing or completely empty
     file_has_content = os.path.exists(CSV_FILE) and os.path.getsize(CSV_FILE) > 0
 
+    needs_line_break = False
     if file_has_content:
         with open(CSV_FILE, newline="", encoding="utf-8-sig") as existing:
             if next(csv.reader(existing), []) != CSV_HEADERS:
                 return jsonify(success=False, message="Form CSV header differs from the static form."), 409
 
+        # CSV permits the last record to end at EOF. Separate it from the next report.
+        with open(CSV_FILE, "rb") as existing:
+            existing.seek(-1, os.SEEK_END)
+            needs_line_break = existing.read(1) not in (b"\r", b"\n")
+
     with open(CSV_FILE, "a", newline="", encoding="utf-8") as f:
+        if needs_line_break:
+            f.write("\r\n")
         writer = csv.writer(f)
         # If the file was deleted or is empty, write the headers first
         if not file_has_content:
@@ -134,58 +144,6 @@ def submit():
 def logout():
     session.clear()
     return redirect(url_for("login"))
-
-def ensure_fuseki_dataset(dataset_name):
-    url = f"{FUSEKI_BASE}/$/datasets"
-    auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
-    resp = requests.get(url, auth=auth, timeout=10)
-    resp.raise_for_status()
-    for dataset in resp.json().get("datasets", []):
-        if dataset.get("ds.name") == f"/{dataset_name}":
-            return
-    
-    create_url = f"{FUSEKI_BASE}/$/datasets"
-    data = {"dbName": dataset_name, "dbType": "tdb2"}
-    created = requests.post(create_url, data=data, auth=auth, timeout=10)
-    created.raise_for_status()
-
-@app.route("/convert_and_upload", methods=["POST"])
-def convert_and_upload():
-    if session.get("role") != "reviewer":
-        return jsonify({"success": False, "message": "Unauthorized"}), 403
-
-    try:
-        graph = validated_graph(os.getenv("SAFELINE_RELEASE_CSV") or CSV_FILE)
-        ttl_data = graph.serialize(format="turtle", encoding="utf-8")
-    except ReleaseValidationError as exc:
-        return jsonify(success=False, message=str(exc)), 422
-    except Exception:
-        return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
-
-    try:
-        ensure_fuseki_dataset("sord")
-    except requests.exceptions.RequestException as e:
-        return jsonify({"success": False, "message": f"Could not ensure Fuseki dataset: {e}"}), 502
-
-    data_url = f"{FUSEKI_BASE}/sord/data?default"
-    try:
-        headers = {"Content-Type": "text/turtle"}
-        auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
-        resp = requests.put(data_url, data=ttl_data, headers=headers, auth=auth, timeout=20)
-
-        if resp.status_code not in (200, 201, 204):
-            return jsonify({
-                "success": False,
-                "message": f"Fuseki upload failed (HTTP {resp.status_code}): {resp.text[:200]}"
-            }), 502
-
-    except requests.exceptions.RequestException as e:
-        return jsonify({
-            "success": False,
-            "message": f"Could not reach Fuseki at {data_url}: {e}"
-        }), 502
-
-    return jsonify({"success": True, "message": "Data converted and uploaded to Fuseki successfully."})
 
 @app.route("/convert_and_upload_allegrograph", methods=["POST"])
 def convert_and_upload_allegrograph():

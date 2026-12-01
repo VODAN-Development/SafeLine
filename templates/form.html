@@ -26,7 +26,6 @@
     <div class="container-fluid">
         <span class="navbar-brand">SafeLine – Reporter</span>
         <div class="ms-auto d-flex align-items-center gap-3">
-            <!-- <button id="convertUploadReporter" class="btn btn-sm btn-success">Convert & Upload to Fuseki</button> -->
             <a href="{{ url_for('logout') }}" class="btn btn-outline-light btn-sm">Logout</a>
         </div>
     </div>
@@ -36,7 +35,7 @@
     <div class="card p-4 mx-auto" style="max-width: 900px;">
         <h4 class="mb-4">Submit New Incident Report</h4>
         
-        <form id="reportForm">
+        <form id="reportForm" method="post" action="{{ url_for('submit') }}">
             <div class="row g-3 mb-4">
                 <div class="col-12 section-title mt-4">Meta Data</div>
                 <div class="col-md-6">
@@ -153,7 +152,7 @@
 
         const formData = new FormData(this);
 
-        fetch('{{ url_for("submit") }}', {
+        fetch(this.action, {
             method: 'POST',
             body: formData
         }).then(async (resp) => {
@@ -176,32 +175,6 @@
         });
     });
 
-    // Convert & Upload button
-    const convertBtn = document.getElementById('convertUploadReporter');
-    if (convertBtn) {
-        convertBtn.addEventListener('click', function () {
-            const btn = this;
-            btn.disabled = true;
-            btn.textContent = 'Uploading to Fuseki...';
-
-            fetch('{{ url_for("convert_and_upload") }}', {
-                method: 'POST',
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
-            }).then(async (resp) => {
-                const data = await resp.json();
-                if (data.success) {
-                    alert('Convert & upload succeeded: ' + data.message);
-                } else {
-                    alert('Convert & upload failed: ' + (data.message || 'Unknown error'));
-                }
-            }).catch((err) => {
-                alert('Convert & upload request failed: ' + err);
-            }).finally(() => {
-                btn.disabled = false;
-                btn.textContent = 'Convert & Upload to Fuseki';
-            });
-        });
-    }
 </script>
 
 </body>

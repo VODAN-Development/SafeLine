@@ -45,7 +45,14 @@ def validate_and_transform(form_data):
         record[field] = value
     if "incident_date" not in record:
         errors.append("incident_date is required by the reporting form")
-    validator = Draft202012Validator(schema, format_checker=FormatChecker())
+    # Additional approved CSV columns may be supplied upstream before publication.
+    # At capture time only require values this static record can contain.
+    required = []
+    for field in schema["required"]:
+        if field in CSV_HEADERS:
+            required.append(field)
+    form_schema = dict(schema, required=required)
+    validator = Draft202012Validator(form_schema, format_checker=FormatChecker())
     for error in validator.iter_errors(record):
         field = next(iter(error.path), "record")
         errors.append(f"{field} does not satisfy {error.validator}")
