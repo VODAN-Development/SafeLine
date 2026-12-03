@@ -1,175 +1,78 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Ontology Browser · SafeLine</title>
-    <style>
-        body { margin: 0; background: #f3f6fb; color: #172a3d; font: 1rem/1.5 system-ui, sans-serif; }
-        nav { background: #0d2b45; color: white; padding: 1rem max(1rem, calc((100% - 62rem)/2)); display: flex; justify-content: space-between; }
-        nav a { color: white; }
-        main { max-width: 62rem; margin: auto; padding: 1rem; }
-        details { background: white; border: 1px solid #ccd6e0; border-radius: .4rem; margin: .35rem 0; padding: .65rem 1rem; overflow-wrap: anywhere; }
-        summary, button { cursor: pointer; }
-        summary small { margin-left: .5rem; color: #40596c; }
-        dt { font-weight: 650; margin-top: .5rem; }
-        dd { margin-left: 0; }
-        pre { background: #f3f6fb; padding: .7rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-        button { padding: .35rem .7rem; }
-        .views { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1.25rem 0; border-bottom: 1px solid #c5d3dd; }
-        .views a { padding: .6rem .9rem; text-decoration: none; color: #23465d; }
-        .views a[aria-current] { border-bottom: 3px solid #14645c; font-weight: bold; color: #104c47; }
-        .filters { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; margin-bottom: 1rem; }
-        .filters .control { display: grid; gap: .25rem; font-size: .9rem; }
-        input, select, button { border: 1px solid #9eb0bd; background: white; color: #19374b; border-radius: .35rem; padding: .45rem .6rem; font: inherit; }
-        .filters button { background: #18495d; color: white; }
-        .group { padding: .85rem 1rem; }
-        .group > summary { font-weight: 600; }
-        details details { border-color: #e0e6ea; }
-        summary span { color: #576d7a; font-weight: normal; font-size: .87rem; }
-        h1 { margin-bottom: .2rem; }
-        h2 { font-size: 1.2rem; }
-        .filters a { padding: .45rem 0; }
-    </style>
-</head>
-<body>
-<nav aria-label="Account">SafeLine <a href="{{ url_for('logout') }}">Log out</a></nav>
+{% extends "base.html" %}
+{% set page_title = "SafeLine · Ontology Browser" %}
+{% set report_role = "Administrator" %}
+{% block styles %}
+main { max-width: 62rem; margin: auto; padding: 1.5rem 1rem; }
+details { border-bottom: 1px solid #c8d2dc; padding: .8rem 0; }
+summary { font-weight: 600; cursor: pointer; }
+.field-list { list-style: none; padding: 0; }
+.field-list li { padding: .55rem 0; border-top: 1px solid #e8edf1; }
+code, pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+pre { max-height: 25rem; overflow: auto; padding: 1rem; background: #f3f6fa; }
+{% endblock %}
+{% block content %}
 <main>
 <h1>Ontology Browser</h1>
-{# The server provides the status of the exact snapshot used to build these views. #}
-<section aria-label="Active model">
-    {% if active %}
-    <dl>
-        <dt>Active model source</dt><dd>{{ active.source }}</dd>
-        <dt>Git revision</dt><dd>{{ active.revision or 'Unavailable' }}</dd>
-        <dt>Last successful download</dt><dd>{{ active.last_success|utc_time }}</dd>
-        <dt>Last update check</dt><dd>{{ active.last_check|utc_time }}</dd>
-    </dl>
-    {% if active.refresh_failed %}<p role="status">The last update failed. Showing the available validated model.</p>{% endif %}
-    {% else %}<p role="alert">Input model or shapes unavailable. Check the configuration and refresh.</p>{% endif %}
-    {# A POST carries the signed session’s refresh token. Keep the current filters in the URL. #}
-    <form method="post" action="{{ url_for('refresh_ontology', **request.args.to_dict()) }}">
-        <input type="hidden" name="token" value="{{ session.refresh_token }}">
-        <button type="submit">Refresh model now</button>
-    </form>
-</section>
 {% if active %}
-<div class="views" role="navigation" aria-label="Ontology views">
-{% for key, title in [('classes','Classes'), ('properties','Properties'), ('concepts','Concept schemes'), ('shapes','SHACL shapes')] %}
-    <a href="{{ url_for('ontology_browser', view=key) }}" {% if view == key %}aria-current="page"{% endif %}>{{ title }}</a>
-{% endfor %}
-</div>
-{# GET places search and filter values in the address, so they can be bookmarked. #}
-<form class="filters" method="get" action="{{ url_for('ontology_browser') }}">
-    <input type="hidden" name="view" value="{{ view }}">
-    <div class="control"><label for="q">Search this view</label><input id="q" type="search" name="q" value="{{ query }}" placeholder="Label, IRI or rule"></div>
-    <div class="control"><label for="origin">Source</label><select id="origin" name="origin"><option value="">All sources</option>
-        {% for item in origins %}<option {% if item == origin %}selected{% endif %}>{{ item }}</option>{% endfor %}
-    </select></div>
-    <div class="control"><label for="usage">Usage</label><select id="usage" name="usage"><option value="">All uses</option>
-        {% for item in usages %}<option {% if item == usage %}selected{% endif %}>{{ item }}</option>{% endfor %}
-    </select></div>
-    <button>Apply</button>
-    {% if query or origin or usage %}<a href="{{ url_for('ontology_browser', view=view) }}">Clear filters</a>{% endif %}
-</form>
-
-{# A macro renders reusable HTML. Given a term row, show its identifier and the sources of its descriptions. #}
-{% macro term_details(term) %}
-    <dt>IRI</dt><dd><code>{{ term.iri }}</code></dd>
-    <dt>Model source</dt><dd>{{ term.origins|join(', ') or 'No description in either ontology' }}</dd>
-    <dt>Definition</dt>
-    {% for definition in term.definitions %}<dd>{{ definition }}</dd>
-    {% else %}<dd>No definition supplied.</dd>{% endfor %}
-{% endmacro %}
-
-{# Render directed links for the given concept or scheme. The target IRI doubles as a search query. #}
-{% macro relationships(term) %}
-    {% for direction, predicate, label, iri, destination in term.relations %}
-        <dt>{{ direction }} · {{ predicate }}</dt>
-        <dd>{% if destination %}<a href="{{ url_for('ontology_browser', view=destination, q=iri) }}">{{ label }}</a>
-            {% else %}{{ label }}{% endif %}</dd>
-    {% endfor %}
-{% endmacro %}
-
-{# Render one expandable class/property pair, including its applicable rules and approved or suggested field entry. #}
-{% macro property_details(term) %}
+<h2>Reporting form</h2>
+<p>Open a section to see what SafeLine records. Field names in code are the column names in the CSV.</p>
+{# Read the same fields as the reporter page, including dates assigned by the server. #}
+{% set type_names = {'string':'Text', 'integer':'Whole number', 'number':'Decimal number',
+                     'date':'Calendar date', 'date-time':'Timestamp with timezone', 'boolean':'Yes or no'} %}
+{% for section, fields in sections.items() %}
+{% set options = profile.sections.get(section, {}) %}
 <details>
-    <summary>{{ term.label }} <small>{{ term.owner }} · {{ term.status }}</small></summary>
-    <dl>
-        {{ term_details(term) }}
-        <dt>Domain</dt><dd>{{ term.domains|join(', ') or 'Undeclared' }}</dd>
-        <dt>Range</dt><dd>{{ term.ranges|join(', ') or 'Undeclared' }}</dd>
-        <dt>Literal datatype</dt><dd>{{ term.datatypes|join(', ') or 'None specified' }}</dd>
-        <dt>SHACL property constraints</dt>
-        {% for source, rule, value in term.rules %}
-        <dd>{{ source }} · <code>{{ rule }}</code> {{ value }}</dd>
-        {% else %}<dd>No applicable direct-property constraints.</dd>{% endfor %}
-    </dl>
-    {% if term.reason %}<p>{{ term.reason }}</p>{% endif %}
-    {% if term.fragment %}
-    <div>
-        <strong>Field configuration · {{ term.entity }}</strong>
-        <pre>{{ term.fragment }}</pre>
-        <button type="button" class="copy">Copy JSON</button>
-        <span role="status"></span>
-    </div>
-    {% endif %}
-</details>
-{% endmacro %}
-
-{% if view == 'properties' and results %}
-<p>Copy a JSON entry into <code>fields</code> in <code>direct-hds.json</code> to approve a new field.</p>
-{# groupby keeps used, available and unsupported properties under separate expandable headings. #}
-{% for status, terms in results|groupby('usage') %}
-<details class="group" {% if usage or query %}open{% endif %}>
-    <summary>{{ status }} <span>({{ terms|length }})</span></summary>
-    {% for term in terms %}{{ property_details(term) }}{% endfor %}
+    <summary>{{ options.get('title', section) }} ({{ fields|length }})</summary>
+    {% if options.description %}<p>{{ options.description }}</p>{% endif %}
+    <ul class="field-list">
+    {% for name, field in fields.items() %}
+        <li><strong>{{ field.title }}</strong> · <code>{{ name }}</code><br>
+        {% if not field.get('visible', true) %}Recorded automatically
+        {% elif field.generate %}Generated if left blank
+        {% elif field.required %}Required
+        {% else %}Optional{% endif %}
+        · {{ 'Choice list' if field.enum else type_names[field.type] }}
+        {% if field.generate == 'today' %} · Defaults to the registration date{% endif %}
+        {% if 'minimum' in field %} · Minimum {{ field.minimum }}{% endif %}
+        {% if 'maximum' in field %} · Maximum {{ field.maximum }}{% endif %}
+        {% if 'default' in field %} · Default {{ field.default }}{% endif %}
+        {% if field.enum %}<br>Choices: {{ field.enum|join(', ') }}{% endif %}
+        {% if field.description %}<br>{{ field.description }}{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
 </details>
 {% endfor %}
-{% else %}
-{% for group in results %}
-<details class="group" {% if query or origin or usage %}open{% endif %}>
-    <summary>{{ group.label }} <span>({{ group.members|length }}){% if group.entity %} · Report entity{% endif %}</span></summary>
-    {% if group.iri %}<dl>{{ term_details(group) }}{{ relationships(group) }}</dl>{% endif %}
-    {% for term in group.members %}
-        {% if view == 'classes' %}{{ property_details(term) }}
-        {% elif view == 'concepts' %}
-        <details><summary>{{ term.label }} <span>{{ 'Top concept' if term.top else 'Concept' }} · {{ term.usage }}</span></summary>
-            <dl>{{ term_details(term) }}
-            {{ relationships(term) }}
-            </dl>
-        </details>
-        {% else %}
-        <details><summary>{{ term.label }}</summary><dl>
-            {% for rule, value in term.rules %}<dt>{{ rule }}</dt><dd>{{ value }}</dd>{% endfor %}
-        </dl></details>
-        {% endif %}
-    {% else %}<p>No matching entries in this group.</p>
+<h2 class="mt-4">Add a form field</h2>
+<p>A maintainer chooses the CSV name, input type and reporting entity in <code>config/direct-hds.json</code>.
+Check the intended meaning and validation rules in the sources below. New vocabulary terms appear there automatically.
+They become form fields only after a configuration edit.</p>
+<details><summary>See a configured field as an example</summary>
+    {# Render an actual entry from this configuration, so the example remains accurate for a custom profile. #}
+    {% for name, field in profile.fields.items() if field.term %}
+        {% if loop.first %}<p>Copy this member into <code>fields</code> under a new, unused key and adapt its settings.</p>
+        <pre>{{ {name: field}|tojson(indent=2) }}</pre>{% endif %}
     {% endfor %}
 </details>
-{% endfor %}
+<details><summary>Advanced · vocabulary and validation rules</summary>
+    <p>Each panel contains the full Turtle statements from one active source. Use your browser’s find command inside an open panel.</p>
+    {% for label, turtle in sources.items() %}
+        <details><summary>{{ label }}</summary><pre>{{ turtle }}</pre></details>
+    {% endfor %}
+</details>
+{% else %}<p role="alert">{{ error }}</p>{% endif %}
+<details {% if not active %}open{% endif %}><summary>Model source and refresh</summary>
+{% if active %}
+<dl><dt>Active model source</dt><dd>{{ active.source }}</dd>
+    <dt>Git revision</dt><dd>{{ active.revision or 'Unavailable' }}</dd>
+    <dt>Last successful download</dt><dd>{{ active.last_success|utc_time }}</dd>
+    <dt>Last update check</dt><dd>{{ active.last_check|utc_time }}</dd></dl>
 {% endif %}
-{% if not results %}<p role="status">No entries match this view and its filters.</p>{% endif %}
-{% endif %}
+{# Only the administrator's signed session has the token needed for a manual refresh. #}
+<form method="post" action="{{ url_for('refresh_ontology') }}">
+    <input type="hidden" name="token" value="{{ session.refresh_token }}">
+    <button class="btn btn-outline-primary" type="submit">Refresh model now</button>
+</form>
+</details>
 </main>
-<script>
-/** Copy the field entry next to the clicked button. Show manual instructions on denial. */
-async function copyField(event) {
-    const button = event.currentTarget;
-    // Each button sits next to one preformatted JSON entry and an empty status message.
-    const code = button.parentElement.querySelector('pre');
-    const status = button.nextElementSibling;
-    try {
-        // Wait for the browser to grant clipboard access before confirming success.
-        await navigator.clipboard.writeText(code.textContent);
-        status.textContent = 'Copied.';
-    } catch {
-        status.textContent = 'Select the JSON above and use your browser’s copy command.';
-    }
-}
-for (const button of document.querySelectorAll('.copy')) {
-    button.addEventListener('click', copyField);
-}
-</script>
-</body>
-</html>
+{% endblock %}

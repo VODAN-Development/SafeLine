@@ -1,4 +1,5 @@
 """Identifiers for the report structure and the prefixes used in the field profile."""
+import json
 import os
 from pathlib import Path
 
@@ -16,15 +17,6 @@ GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 # Prefixes abbreviate long RDF identifiers in the JSON file, just as in Turtle.
 PREFIXES = {"hds": HDS, "safeline": SAFELINE, "schema": SCHEMA, "geo": GEO, "dcterms": DCTERMS}
 
-# One report has one incident and four linked resources. The names on the left
-# are form groups; the values on the right are the actual classes and predicates.
-REPORT_CLASSES = {"Incident": HDS.Incident, "Location": DCTERMS.Location,
-                  "Victim": SAFELINE.Victim, "Perpetrator": SAFELINE.Perpetrator,
-                  "Publication": SAFELINE.Publication}
-ENTITY_LINKS = {"Location": SCHEMA.location, "Victim": SAFELINE.hasVictim,
-                "Perpetrator": SAFELINE.hasPerpetrator, "Publication": SAFELINE.hasSource}
-
-
 def project_settings():
     """Read the project .env file, then apply process environment values. Return the resulting settings."""
     # dotenv_values reads key/value pairs without putting secrets into the process environment.
@@ -39,7 +31,27 @@ def property_iri(name):
     if prefix in PREFIXES and local:
         # RDFLib joins the namespace and local name, returning the same URIRef as parsing that Turtle term.
         return PREFIXES[prefix][local]
-    # Browser suggestions use full identifiers. RDFLib stores these as URIRef objects.
+    # A maintainer can also paste a full identifier. RDFLib stores these as URIRef objects.
     if not name.startswith(("https://", "http://", "urn:")):
         raise ValueError(f"Unknown property identifier: {name}")
     return URIRef(name)
+
+
+def load_profile():
+    """Read the field configuration. JSON field order is also the CSV column order."""
+    path = project_settings().get("SAFELINE_DIRECT_MAPPING") or "config/direct-hds.json"
+    # Resolve relative paths from the project directory, even when Flask starts elsewhere.
+    profile = json.loads((ROOT / path).read_text(encoding="utf-8"))
+    bindings = set()
+    for name, field in profile["fields"].items():
+        if name == "incident_id":
+            continue  # This column forms the identifier of the incident itself.
+        entity = field["entity"]
+        if entity not in profile["entities"]:
+            raise ValueError(f"Unknown entity for {name}: {entity}")
+        binding = (entity, property_iri(field["term"]))
+        # Two columns writing the same property on one subject would lose their separate meaning in RDF.
+        if binding in bindings:
+            raise ValueError(f"Duplicate RDF binding for {name}")
+        bindings.add(binding)
+    return profile

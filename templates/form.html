@@ -22,7 +22,7 @@ body.dark .navbar { background: #111; }
         <h4 class="mb-4">Submit New Incident Report</h4>
         
         <form id="reportForm" method="post" action="{{ url_for('submit', schema=version) }}">
-            {# Flask groups the visible schema fields. A native details element starts collapsed unless it has an open attribute. #}
+            {# Flask groups the configured fields. A native details element starts collapsed unless it has an open attribute. #}
             {% for section, fields in sections.items() %}
             {% set options = section_options.get(section, {}) %}
             {% set title = options.get('title', section) %}
@@ -34,13 +34,13 @@ body.dark .navbar { background: #111; }
             {% endif %}
             {% if options.get('description') %}<p>{{ options.description }}</p>{% endif %}
             <div class="row g-3 mb-4">
-                {% for name, field in fields.items() %}
+                {% for name, field in fields.items() if field.get("visible", true) %}
                 {# One stable ID links each label to its control. The name is the approved CSV column. #}
                 {% set id = 'field-' ~ name %}
                 {# Server-generated required values may be left blank in the browser. #}
-                {% set mandatory = name in required and not field.get('x-generate') %}
-                <div class="{{ 'col-12' if field.get('x-multiline') else 'col-md-6' }}">
-                    <label class="form-label" for="{{ id }}">{{ field.title }}{% if mandatory %} <strong>(required)</strong>{% elif name in required %} <span>(generated if blank)</span>{% endif %}</label>
+                {% set mandatory = field.get('required') and not field.get('generate') %}
+                <div class="{{ 'col-12' if field.get('multiline') else 'col-md-6' }}">
+                    <label class="form-label" for="{{ id }}">{{ field.title }}{% if mandatory %} <strong>(required)</strong>{% elif field.get('required') %} <span>(generated if blank)</span>{% endif %}</label>
                     {% if 'enum' in field or field.type == 'boolean' %}
                     <select class="form-select" name="{{ name }}" id="{{ id }}" {% if mandatory %}required{% endif %}>
                         <option value=""></option>
@@ -56,21 +56,20 @@ body.dark .navbar { background: #111; }
                         {% if 'minimum' in field %} min="{{ field.minimum }}"{% endif %}
                         {% if 'maximum' in field %} max="{{ field.maximum }}"{% endif %}
                         {% if 'minLength' in field %} minlength="{{ field.minLength }}"{% endif %}
-                        {% if 'maxLength' in field %} maxlength="{{ field.maxLength }}"{% endif %}
                         {% if mandatory %} required{% endif %}
                     {% endset %}
-                    {% if field.get('x-multiline') and not field.get('format') %}
+                    {% if field.get('multiline') and field.type == 'string' %}
                     <textarea class="form-control" rows="2" name="{{ name }}" id="{{ id }}" {{ bounds }}>{{ field.get('default', '') }}</textarea>
                     {% else %}
-                    {# Match input widgets to JSON Schema types; step=any also allows fractional coordinates. #}
+                    {# Match input widgets to configured types; step=any also allows fractional coordinates. #}
                     <input class="form-control" name="{{ name }}" id="{{ id }}" {{ bounds }}
                         {% if field.type in ('integer', 'number') %}type="number" step="{{ '1' if field.type == 'integer' else 'any' }}"
-                        {% elif field.get('format') == 'date' %}type="date"
+                        {% elif field.type == 'date' %}type="date"
                         {% else %}type="text"{% endif %}
-                        {% if field.get('format') == 'date-time' %}placeholder="2026-01-31T14:30:00Z"
-                        {% elif field.get('x-generate') == 'incident-id' %}placeholder="Leave blank to auto-generate"
-                        {% elif field.get('x-generate') == 'today' %}title="Defaults to today"{% endif %}
-                        value="{{ today if field.get('x-generate') == 'today' else field.get('default', '') }}">
+                        {% if field.type == 'date-time' %}placeholder="2026-01-31T14:30:00Z"
+                        {% elif field.get('generate') == 'incident-id' %}placeholder="Leave blank to auto-generate"
+                        {% elif field.get('generate') == 'today' %}title="Defaults to today"{% endif %}
+                        value="{{ today if field.get('generate') == 'today' else field.get('default', '') }}">
                     {% endif %}
                     {% endif %}
                 </div>
@@ -95,7 +94,7 @@ async function submitReport(event) {
     button.disabled = true;
     button.textContent = 'Validating and Submitting...';
     try {
-        // FormData uses each control's name as the CSV field key. The URL includes the schema version.
+        // FormData uses each control's name as the CSV field key. The URL identifies the field configuration that was shown.
         const response = await fetch(form.action, {method: 'POST', body: new FormData(form)});
         // Flask returns JSON for both success and validation errors. Clear only a successfully saved form.
         const result = await response.json();

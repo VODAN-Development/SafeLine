@@ -10,9 +10,8 @@ import json
 import os
 import requests
 from secrets import token_urlsafe, compare_digest
-from hds_mapping import project_settings
-from hds_model import load_active_model
-from ontology_browser import browse_results, browser_rows
+from hds_mapping import load_profile, project_settings
+from hds_model import ModelError, load_active_model
 from report_csv import ReportCsvError, read_header, read_records, save_report
 from schema import validate_and_transform
 
@@ -34,10 +33,10 @@ app.secret_key = startup.get("SECRET_KEY")
 
 CSV_FILE = "reports.csv"
 
-def schema_version(schema):
-    """Return a stable fingerprint of the generated schema to detect a form left open across a model change."""
-    # A model update can change the meaning of an existing form field.
-    content = json.dumps(schema, sort_keys=True).encode("utf-8")
+def form_version(profile):
+    """Return a fingerprint of the field configuration to detect a form left open across an edit."""
+    # A configuration edit can change the meaning of an existing form field.
+    content = json.dumps(profile, sort_keys=True).encode("utf-8")
     # Hash stable JSON bytes so the same field definitions give the same identifier on every worker.
     return hashlib.sha256(content).hexdigest()
 
@@ -65,7 +64,7 @@ def login():
 @app.post("/ontology/refresh", endpoint="refresh_ontology")
 @app.get("/ontology")
 def ontology_browser():
-    """Read the admin search parameters and render matching entries from one validated model snapshot."""
+    """Show the configured fields and original Turtle sources to a signed-in administrator."""
     if not ADMIN_PASS or session.get("role") != "admin":
         return "Administrator access required.", 403
     # Both routes render the same snapshot. A POST from the refresh button also
@@ -79,34 +78,37 @@ def ontology_browser():
     # Create a token on the first page visit; a third-party form cannot read the signed-in page.
     elif not token:
         session["refresh_token"] = token_urlsafe(24)
-    view = request.args.get("view", "classes")
-    if view not in ("classes", "properties", "concepts", "shapes"):
-        return "Unknown ontology view.", 400
     try:
-        active = load_active_model(force=refresh)
-        # Only assemble the selected tab. Shape inspection does not need to build every form suggestion.
-        rows = browser_rows(active, view)
-    except Exception:
-        app.logger.exception("Could not load the ontology catalog")
-        page = render_template("ontology.html", active=None)
+        profile = load_profile()
+        active = load_active_model(profile, force=refresh)
+        # Native HTML disclosures let the administrator inspect the original vocabulary and rules on demand.
+        # RDFLib renders each source separately as Turtle, including its classes, concepts and relations.
+        sources = {}
+        for label, graph in active.sources.items():
+            sources[label] = graph.serialize(format="turtle")
+        page = render_template("ontology.html", active=active, profile=profile, sources=sources,
+                               sections=group_fields(profile))
+    except ModelError as exc:
+        page = render_template("ontology.html", error=str(exc))
         return page, 422, {"Cache-Control": "no-store"}
-    # args contains the query string, e.g. /ontology?view=classes&q=Incident.
-    query = request.args.get("q", "")
-    origin = request.args.get("origin", "")
-    usage = request.args.get("usage", "")
-    origins = set()
-    usages = set()
-    # Collect filter options before applying the search, so previously excluded options remain selectable.
-    for group in rows:
-        for row in [group, *group.get("members", [])]:
-            origins.update(row["origins"])
-            if row["usage"]:
-                usages.add(row["usage"])
-    results = browse_results(rows, query, origin, usage)
-    page = render_template("ontology.html", view=view, results=results, query=query, active=active,
-                           origin=origin, usage=usage, origins=sorted(origins), usages=sorted(usages))
-    # no-store prevents a shared computer from serving an administrator page from its browser cache.
+    except Exception:
+        app.logger.exception("Could not load the field configuration or model")
+        page = render_template("ontology.html", error="Cannot read the configured model or fields. Check the server log.")
+        return page, 422, {"Cache-Control": "no-store"}
+    # A shared computer should not keep the administrator's page in its browser cache.
     return page, 200, {"Cache-Control": "no-store"}
+
+
+def group_fields(profile):
+    """Group configured fields in file order for the reporting form and administrator overview."""
+    sections = {}
+    for name, field in profile["fields"].items():
+        # A presentation section can differ from the RDF entity, for example report dates on the incident.
+        section = field.get("section") or field["entity"]
+        if section not in sections:
+            sections[section] = {}
+        sections[section][name] = field
+    return sections
 
 
 @app.template_filter("utc_time")
@@ -119,26 +121,17 @@ def utc_time(timestamp):
 
 @app.route("/form")
 def form():
-    """Render visible schema fields for the signed-in reporter, grouped in profile order."""
+    """Render the configured fields for a signed-in reporter in section order."""
     if session.get("role") != "reporter":
         return redirect(url_for("login"))
     try:
-        schema = load_active_model().schema
-    except Exception:
-        app.logger.exception("Could not load the reporting schema")
-        return "Input model or shapes unavailable.", 422
-    sections = {}
-    for name, field in schema["properties"].items():
-        # A read-only schema field is assigned on the server and must never be accepted from the reporter.
-        if not field.get("readOnly"):
-            section = field["x-section"]
-            if section not in sections:
-                sections[section] = {}
-            sections[section][name] = field
-    # Pass model data to Jinja. The current day is a display value; it is outside the schema fingerprint.
-    return render_template("form.html", sections=sections, required=schema["required"],
-                           section_options=schema["x-sections"], today=date.today().isoformat(),
-                           version=schema_version(schema))
+        profile = load_profile()
+        return render_template("form.html", sections=group_fields(profile), section_options=profile["sections"],
+                               today=date.today().isoformat(), version=form_version(profile))
+    except (OSError, KeyError, ValueError):
+        app.logger.exception("Could not read the field configuration")
+        return "Reporting configuration unavailable.", 422
+
 
 @app.route("/reviewer")
 def reviewer():
@@ -167,21 +160,21 @@ def submit():
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
     try:
-        schema = load_active_model().schema
+        profile = load_profile()
     except Exception:
-        app.logger.exception("Could not load the reporting schema")
-        return jsonify(success=False, message="Input model or shapes unavailable."), 422
-    # Reject a stale form before interpreting its values with a newer model.
+        app.logger.exception("Could not read the field configuration")
+        return jsonify(success=False, message="Reporting configuration unavailable."), 422
+    # Reject a stale form before interpreting its values with a newer configuration.
     version = request.args.get("schema")
-    if version is not None and version != schema_version(schema):
-        return jsonify(success=False, message="The form model has changed. Reload the form before submitting."), 409
+    if version is not None and version != form_version(profile):
+        return jsonify(success=False, message="The field configuration has changed. Reload the form before submitting."), 409
 
     # request.form can contain several values for one name. The validator checks that before saving.
-    record, errors = validate_and_transform(request.form, schema)
+    record, errors = validate_and_transform(request.form, profile["fields"])
     if errors:
         return jsonify(success=False, message="Validation failed", errors=errors), 400
     try:
-        save_report(CSV_FILE, record, schema["properties"])
+        save_report(CSV_FILE, record, profile["fields"])
     except ReportCsvError as exc:
         return jsonify(success=False, message=str(exc)), 409
     except (csv.Error, UnicodeError):
@@ -219,7 +212,7 @@ def convert_and_upload_allegrograph():
 
     try:
         graph = validated_graph(settings.get("SAFELINE_RELEASE_CSV") or CSV_FILE, for_allegrograph=True)
-    except ReleaseValidationError as exc:
+    except (ReleaseValidationError, ModelError) as exc:
         return jsonify(success=False, message=str(exc)), 422
     except Exception:
         return jsonify(success=False, message="Model loading, conversion or validation failed."), 422

@@ -1,214 +1,111 @@
 # SafeLine
 
-SafeLine is a reporting application for incidents of sexual violence in humanitarian contexts. It converts structured reports into validated RDF for the Humanitarian Data Space (HDS), using a shared Common Data Model (CDM) and a SafeLine-specific extension.
+SafeLine records incidents of sexual violence in humanitarian contexts. Reporters enter records in a web form, reviewers inspect the CSV and publish an approved release to AllegroGraph, and administrators inspect the field configuration and model.
 
-## How it works
+## Follow one field
 
-Start with one field, `victim_age`. In `config/direct-hds.json` it belongs to a victim and names the RDF property `safeline:age`. The extension declares an integer and the local SHACL rules allow 0–130. From those inputs SafeLine generates the field's JSON Schema. Jinja uses it to render a number box. Python uses it to interpret the submitted text and save the number under the CSV header `victim_age`. At publication the converter puts the value on the incident's victim node and SHACL checks the complete release.
+Open `config/direct-hds.json` and find `victim_age`. Its title is **Victim age**, its type is `integer`, and its limits are 0 and 130. The reporter sees a number box. Flask accepts a whole number in that range and saves it under the CSV header `victim_age`. At publication the same entry tells the converter to put the value on the **Victim** resource using `safeline:age`. pySHACL then checks the entire RDF release against the shared and local rules. Only the release statements go to the database.
 
 ```mermaid
 flowchart TD
-    G["Official GitHub archive"] -->|Validated download| C["official.zip"]
-    C --> M["Active model and field profile in memory"]
-    F["Local CDM and companion shapes"] -->|Offline or fallback| M
-    L["SafeLine extension, rules and approved fields"] --> M
-    M --> B["Administrator browser and refresh"]
-    M --> S["Generated input schema"]
-    S --> H["Reporter form and input checks"]
-    H --> D["Reports CSV"]
-    D --> R["Direct RDF conversion"]
-    A["Optional approved CSV"] --> R
-    S -->|Class, property and datatype| R
-    M --> V["Shared and local SHACL validation"]
+    F["Field configuration"] --> H["Reporter form and input checks"]
+    H --> C["Reports CSV"]
+    C --> R["Direct CSV to RDF"]
+    F --> R
+    O["Official CDM and shared SHACL · GitHub, cache or fallback"] --> M["Combined vocabulary and validation rules"]
+    L["SafeLine extension and local SHACL"] --> M
+    F --> T["Check configured class and property names"]
+    M --> T
+    T --> V["Validate with pySHACL"]
     R --> V
-    V -->|Release triples only| P["AllegroGraph named graph"]
+    V --> A["Replace one named graph in AllegroGraph"]
 ```
 
-The **reporter** submits a record to `reports.csv`. The **reviewer** sees that file and can publish a complete release. The upload reads the file selected by `SAFELINE_RELEASE_CSV`, which defaults to `reports.csv`. If you select a separate release CSV, verify its contents before uploading. The review screen still displays `reports.csv`.
+## Run locally
 
-## Local setup
+1. Activate a Python 3.12 virtual environment and run `python -m pip install -r requirements.txt`.
+2. Copy `.env.example` to `.env`. Set a private `SECRET_KEY` and a separate password for each enabled role. An empty `ADMIN_PASSWORD` disables the administrator login.
+3. Run `python app.py` and open <http://127.0.0.1:5000>. Capturing and reviewing reports work with the local configuration, including while GitHub is unavailable.
 
-From the project root, with a Python 3.12 virtual environment active, install the dependencies:
+### Persistent development database
 
-```sh
-python -m pip install -r requirements.txt
-```
-
-Copy `.env.example` to `.env`. Set a private `SECRET_KEY` and separate `REPORTER_PASSWORD` and `REVIEWER_PASSWORD` values. Run `python app.py` and open <http://127.0.0.1:5000>. You can submit and review synthetic reports before starting AllegroGraph.
-
-### Start AllegroGraph for publication
-
-Start Docker Desktop with Linux containers or a local Docker Engine. In `.env`, set `AG_BASE_URL` to a loopback URL such as `http://127.0.0.1:10035`. Set `AG_REPO`, `AG_USER` and `AG_PASSWORD` for the development repository. For publication, also set `AG_RELEASE_GRAPH` to an absolute IRI such as `urn:safeline:dev:release`.
+Use Docker Compose v2 with a local Docker Engine or Docker Desktop running Linux containers. In `.env` set `AG_BASE_URL` (for example `http://127.0.0.1:10035`), `AG_USER`, `AG_PASSWORD` and `AG_REPO`. Set `AG_RELEASE_GRAPH` to the graph you intend to replace, for example `urn:safeline:dev:release`.
 
 ```sh
 python scripts/start_local_allegrograph.py
 ```
 
-The launcher starts or reuses the `safeline-dev-agraph` container (AllegroGraph 9.0.3), waits for the server and creates the repository if needed. Named volumes retain data and configuration. Stop the container with `docker stop safeline-dev-agraph` and rerun the launcher to resume.
+Compose starts AllegroGraph 9.0.3 on loopback. The launcher passes the port from `AG_BASE_URL`, waits for the authenticated repository listing and creates the named repository if absent. Open WebView at the displayed address. Use `docker compose stop` between sessions and rerun the launcher to resume. The named volumes retain data and configuration. Removing the volumes deletes that state.
 
-## Configure the model and form
+**Upgrading the patch 36 development container.** If the old launcher created a container named `safeline-dev-agraph`, stop and rename it once before running the new launcher:
 
-| File | Purpose |
-| --- | --- |
-| `ontology/hds-cdm.ttl` | Offline copy of the official shared HDS vocabulary. |
-| `ontology/hds-cdm-shapes.ttl` | Matching official shared SHACL for the offline CDM. |
-| `ontology/safeline-extension.ttl` | SafeLine-specific classes, properties and links. The loader combines the extension and the selected CDM in one RDF graph. |
-| `ontology/safeline-shapes.ttl` | SafeLine validation rules, including allowed values, required properties and numeric limits. |
-| `config/direct-hds.json` | Selects the fields SafeLine uses and configures their entity, RDF term and application-specific behavior. |
+```sh
+docker stop safeline-dev-agraph
+docker rename safeline-dev-agraph safeline-dev-agraph-before-compose
+```
 
-### Official HDS model
+Compose uses the same physical volumes, `safeline-dev-agraph-data` and `safeline-dev-agraph-etc`. Keep the old container stopped while Compose uses them. Retain the credentials for that existing database. The disposable acceptance test runs independently of this service.
 
-By default SafeLine reads both Turtle files from one GitHub archive of the upstream `main` branch. Both files therefore come from the same commit, even if the branch changes during a request. The bundled offline copies match [revision b9e51dcc](https://github.com/VODAN-Development/HDS-Centralized-Common-Data-Model/tree/b9e51dcc65a71054bec7120987033ece63e163a8). Their license is included in [ontology/HDS-LICENSE](ontology/HDS-LICENSE).
+## Maintain the form
 
-The profile uses the official `hds:Incident`, `hds:victimCount`, `hds:incidentDomain` and `hds:sexualViolence`, plus `schema:location`, `dcterms:Location` and `dcterms:description`. Shared SHACL supplies value types and class-specific constraints, including reusable shapes. Where the model permits plain and language-tagged text, the CSV supplies plain text.
-
-| Existing input | Binding decision |
-| --- | --- |
-| Incident date | Keep the calendar date on the extension. The official `schema:startDate` expects a timestamp. |
-| Number of victims | Use `hds:victimCount`. The CDM has a separate casualties field. |
-| Camp name, operator, perpetrator affiliation | Keep the supplied literal values. The corresponding upstream relationships require identified resources. |
-| Publication details | Keep the local publication node. The CSV does not establish that a source is an HDS situation report. |
-
-Model loading checks shared SHACL against the vocabulary before accepting an update. Publication runs pySHACL once with the combined shared and local rules against the release plus that same vocabulary. This lets SHACL resolve concept membership and resource types from the vocabulary. The named graph receives only the release triples.
-
-### Field configuration
-
-The HDS CDM is shared by multiple applications. SafeLine explicitly approves each model field in the profile. The application adds a separate `incident_id` field and generates its value when the reporter leaves it blank.
-
-The following entry binds the CSV column `victim_age` to a property of the victim.
+Each member of `fields` in `config/direct-hds.json` represents one CSV column. Field order is the write order. The form, server-side input checks and converter read the file directly. `entities` names each resource's class, its link from the incident and the stable prefix for its identifier. Changing a prefix changes existing resource identifiers on the next release.
 
 ```json
-{
-  "victim_age": {
-    "entity": "Victim",
-    "term": "safeline:age",
-    "legacyMissing": "None"
-  }
+"victim_age": {
+  "title": "Victim age", "type": "integer", "minimum": 0, "maximum": 130,
+  "entity": "Victim", "term": "safeline:age", "legacyMissing": "None"
 }
 ```
 
-| Setting | Meaning |
+- **Capture.** Set `title`, `type`, and optionally `required`, `enum`, `minimum`, `maximum`, `minLength`, `default` or `multiline`. Supported types are `string`, `integer`, `number`, `boolean`, `date` and `date-time`. The latter two are calendar dates and RFC 3339 timestamps with timezones. Each input type has one RDF datatype in the converter.
+- **Presentation.** `section` defaults to the entity name. The top-level `sections` object can supply a title, description and collapsed state. `date_received` is prefilled with today and editable. With `visible: false` and `generate: "today"`, the server assigns `date_recorded` on submission. The optional source type, date and link describe the document underlying the report.
+- **RDF.** Set the owning `entity` and property `term`. Known prefixes are `hds:`, `safeline:`, `geo:`, `schema:` and `dcterms:`. Full IRIs are accepted. The incident ID identifies the resource itself. `legacyMissing` handles historical missing markers. `omitFromRdf` omits a configured value. `sexualViolenceCategories` lists the local categories that receive the official sexual-violence classification.
+
+To approve an additional field, agree on its meaning, choose an unused column name and add its entry. Reuse an existing property or declare it in the SafeLine extension. Review the applicable SHACL rules, reopen the form and test capture and publication with a synthetic record. A stale browser form receives HTTP 409 if the configuration changed. New model terms alone never enable capture or publication of a new column. For a custom patch 36 profile, transfer the effective types, choices, bounds and required flags into the new field entries before using it.
+
+### Ontology Browser
+
+Sign in as **Ontology administrator**. The first view shows what the application collects by form section, with the input type, choices, bounds, defaults and automatically recorded fields. An actual configuration entry illustrates how to add a field. Under **Advanced**, expand the shared CDM, SafeLine extension, shared shapes or local shapes to inspect their full Turtle, including SKOS concepts and relations. Use the browser's Find command in an open panel. Source inspection reads only vocabulary, validation rules and field definitions. Configuration changes are made in the JSON file.
+
+### Model selection and updates
+
+The default archive contains `hds-cdm.ttl` and `hds-cdm-shapes.ttl` from the same Git commit. The bundled pair comes from [upstream revision b9e51dcc](https://github.com/VODAN-Development/HDS-Centralized-Common-Data-Model/tree/b9e51dcc65a71054bec7120987033ece63e163a8). Its license is in [ontology/HDS-LICENSE](ontology/HDS-LICENSE).
+
+1. Model inspection and publication reuse a parsed model in memory, then a recent archive on disk. A manual administrator refresh bypasses both timers.
+2. On refresh, download the official archive. The cache records the received revision. Check the configured class and property identifiers against the CDM and extension. A missing term names the problem and stops publication, including after a restart. Correct the field configuration or upstream model and retry. A change to a type, class relationship or SHACL rule may require a manual configuration or data change.
+3. If GitHub cannot be reached, use the cached archive regardless of age. Without a readable ZIP use the local pair. A received archive with unreadable Turtle or missing required files raises an error. The browser displays the selected source, revision and check times.
+4. At publication, pySHACL evaluates all shared and local rules on the release plus the vocabulary, which supplies the incident concepts and their memberships. SafeLine publishes only release triples. There is no SHACL-to-form translation.
+
+| Optional setting | Default |
 | --- | --- |
-| Field key (`victim_age`) | Stable identifier used in HTML, JSON and CSV. |
-| `entity` | Entity to which the value belongs, such as `Victim`. |
-| `term` | Explicit property identifier. Use a known prefix or a full IRI, such as a browser suggestion. |
-| `section`, `title`, `multiline` | Group fields by section (defaults to the entity). A field title is a fallback when no ontology label is available. |
-| `visible` | Defaults to true. A false value makes the field server-managed during capture. It still has its original CSV column and RDF binding. |
-| `default`, `generate`, `captureRequired` | Optional capture defaults, generated values (such as today's date) and capture requirements. |
-| `legacyMissing`, `omitFromRdf` | Optional handling of legacy missing values and values excluded from RDF. |
+| `SAFELINE_DIRECT_MAPPING` | `config/direct-hds.json` |
+| `SAFELINE_EXTENSION` | `ontology/safeline-extension.ttl` |
+| `HDS_MODEL_SOURCE` | Official GitHub branch archive (URL in `.env.example`), or select a local Turtle file |
+| `HDS_MODEL_FALLBACK` | `ontology/hds-cdm.ttl` with `hds-cdm-shapes.ttl` alongside |
+| `HDS_MODEL_REFRESH_SECONDS` | `3600` seconds per process, including after an outage. Zero checks each model request |
+| `HDS_MODEL_CACHE_DIR` | `instance/hds-models`, containing `official.zip` |
+| `SAFELINE_RELEASE_CSV` | `reports.csv` in the working directory |
 
-Both administrative dates use `"generate": "today"`, based on the server’s local calendar. The form prefills `date_received` when opened. Reporters may enter an earlier receipt date, and a blank value uses the submission date. With `"visible": false`, `date_recorded` is assigned when the report is submitted. Supplying this field in a form request is rejected. Publication reads the dates stored in the CSV, including historical records.
+Remove the obsolete HDS_SHARED_SHAPES override. Local CDMs use the companion filename in their own directory. Restart after editing deployment settings or local Turtle. Project-relative model paths resolve from the project directory. Environment variables override `.env` for the application. The local development launcher reads its credentials from the project `.env`.
 
-The top-level `sections` object configures group titles, descriptions and whether a group starts collapsed. The bundled profile sets these options on `Publication`, the section inherited by `pub_type`, `pub_date` and `pub_link`. Reporters can expand **Source / Publication details** to describe the document underlying the incident report, or submit with all three fields blank.
+## CSV, privacy and publication
 
-The profile accepts the prefixes `hds:`, `safeline:`, `schema:`, `geo:` and `dcterms:`. These abbreviate the actual identifiers used in the model. The SHACL files and reporting queries use the same identifiers directly. The `sexualViolenceCategories` list selects which reported categories also receive the official sexual-violence classification.
+- Capture writes UTF-8 CSV atomically. Historical headers can be reordered, shorter, or prefixed with a byte-order mark. Missing new columns stay blank in old records. Unknown or duplicate columns, malformed rows, busy files and duplicate identifiers block saving. If a stopped process leaves a lock file, stop all workers before clearing it.
+- Renaming or removing a column requires deliberate reconciliation. Preserve stable identifiers and RDF bindings if republishing history. Counts of zero survive conversion. The victim count uses `hds:victimCount`; the incident date remains a calendar date, and source details remain on the linked publication resource.
+- Reviewers see `reports.csv`. The publication action uses the approved CSV selected by `SAFELINE_RELEASE_CSV` if set. De-identify upstream and agree on location precision and release fields before publishing real records. Keep the approved CSV, field configuration, ontology revision, extension and shapes to reproduce a release.
+- Invalid data blocks the database write. Valid data replaces only `AG_RELEASE_GRAPH` in a single SPARQL request. Run `queries/hds-incident-counts.rq` without inference to check incident and victim totals. Run the six queries in `sample_queries.sparql` separately for details.
 
-### Inspect the model as an administrator
+## Read and test the code
 
-Set a separate `ADMIN_PASSWORD` in `.env` and restart Flask. Choose **Ontology administrator** at sign-in to open **Ontology Browser** (`/ontology`). An empty password disables this role. The account can inspect the vocabulary and copy configuration entries. Report capture, review and publication require their respective roles.
-
-Use **Classes** to expand one class and its properties, **Properties** to browse by use, **Concept schemes** to follow membership and directed links, or **SHACL shapes** to inspect targets and rules by source. Search and filters apply within the selected view. Each property entry belongs to a specific class. Its usage status, constraints and copyable profile entry apply to that class. For example, approving a label on Incident leaves the label on Location available. Expand a property to see its IRI, definition when supplied, domain, range, literal datatype and applicable direct-property constraints. Definitions identify the shared HDS CDM or SafeLine extension that supplies them. Constraints identify the local SafeLine or shared HDS shapes. The browser uses the same active CDM selection, including cache and fallback, as the form.
-
-- **Form field** shows the existing CSV key and its current profile entry.
-- **Used in RDF** identifies links and classifications that the converter assigns.
-- **Available to add** offers an entry for a scalar field that passes the pipeline's field checks. **Copy JSON** copies a one-entry object. Merge its member into the profile’s `fields` object, restart the application and reopen the form. You can choose a shorter, unused field key before first use.
-- **Unsupported** explains why the pipeline cannot offer a binding, for example an unsupported datatype, entity or cardinality.
-
-The status panel shows the active source, the upstream commit ID when supplied, the last accepted download and the last network check by this process (UTC). A fresh disk read can show a download time with no network check in this process. **Refresh model now** runs the same compatibility checks immediately, including during a retry delay. With a local-only source it rereads the local files. The browser reads the profile without editing it. Full-graph SHACL validation still runs at publication. In the reporting form, **(required)** marks fields that need a value and **(generated if blank)** identifies required values the server can supply.
-
-### Change or add a field
-
-1. Reuse an existing property from the CDM or declare a missing SafeLine-specific property in the extension.
-2. Define any necessary constraints in SHACL.
-3. Add the field binding to `fields` in `config/direct-hds.json` if it is not already approved.
-4. Restart the application and reopen the form to see the updated control. The next successful submission writes the current headers to CSV. Publication uses the same field bindings.
-
-For example, the extension declares `safeline:age` as an integer, and the local SHACL shape restricts it to 0–130. The generated form uses a numeric input with those limits. No Python or HTML changes are needed to change the bounds.
-
-Export the active schema for inspection:
-
-```sh
-python input_schema.py --output safeline-input.schema.json
-```
-
-Each form field represents a single value at a direct RDF property. The generator translates applicable SHACL datatype, required-value, choice, length and inclusive numeric constraints. The schema generator reads class targets, direct property paths, the official one-level incident groups and reusable value shapes. A CSV text cell supports the official choice between plain and language-tagged text by using plain text. Richer alternatives or multiple required values cannot become one form control. The SHACL view still displays the original rules and the complete shapes run on every release.
-
-### Optional settings in `.env`
-
-Model paths are relative to the project root unless absolute. Process environment variables take precedence over the project’s .env file.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `HDS_MODEL_SOURCE` | Official GitHub main archive (URL in .env.example) | Use the official GitHub archive or a local Turtle file with hds-cdm-shapes.ttl in the same directory. |
-| `HDS_MODEL_FALLBACK` | `ontology/hds-cdm.ttl` | Local CDM to check if the download and disk cache are both unusable. |
-| `HDS_MODEL_REFRESH_SECONDS` | `3600` | Minimum time in seconds between automatic checks, including retries. Set to 0 to check on every remote model request. |
-| `HDS_MODEL_CACHE_DIR` | `instance/hds-models` | Directory for the validated official.zip archive. Its modification time records download freshness. |
-| `SAFELINE_EXTENSION` | `ontology/safeline-extension.ttl` | Local SafeLine ontology extension. |
-| `SAFELINE_DIRECT_MAPPING` | `config/direct-hds.json` | Approved field profile. |
-| `SAFELINE_RELEASE_CSV` | `reports.csv` in the working directory | Input for reviewer publication. |
-
-### What happens on a model request?
-
-1. **Memory.** Reuse the current vocabulary and generated schema until the refresh interval expires. A normal form submission performs no file checks on this path.
-2. **Disk.** If `official.zip` is recent, parse and validate its pair for the current profile. Its age is measured from the download, even after restarting.
-3. **GitHub.** If needed, download one official archive and validate it. Replace the disk file only after success. The administrator's refresh button skips the two freshness checks.
-4. **Old cache.** If the download or its validation fails, try the last accepted archive regardless of age.
-5. **Local files.** If the cache is absent or unusable, validate the bundled pair or configured fallback. If this also fails, stop capture and release. An explicitly local primary source goes directly to its local pair.
-
-Restart after editing the profile, extension, local rules or deployment settings. SafeLine keeps an active snapshot per process and does not watch local files. A process using fallback waits one interval before checking again. Restarting clears that delay. Separate workers may check upstream independently. A model change does not republish existing data.
-
-## CSV compatibility and publication
-
-- SafeLine reads UTF-8 CSV files by column name and accepts reordered headers and a byte-order mark (BOM). Newly approved columns are empty for older reports. Existing values are preserved when the CSV is rewritten safely.
-- Unknown or duplicate columns, malformed quoting, inconsistent row widths and a submitted ID already present in the file block saving. A stale form receives HTTP 409 and must be reloaded. A simultaneous save also receives HTTP 409 and can be retried.
-- Renamed or removed fields require explicit CSV reconciliation. If a SHACL release rule requires a missing value, complete the affected records before publishing. The profile’s `captureRequired` setting applies only when submitting the form. Changing an RDF binding does not automatically migrate historical semantics.
-- Before upload, SafeLine validates the RDF against the configured shapes and checks the AllegroGraph integer limit. A validation failure returns HTTP 422 before any database write. A valid release replaces only the named graph identified by `AG_RELEASE_GRAPH`.
-
-To check publication, run `queries/hds-incident-counts.rq` in AllegroGraph with inference disabled and find the row for your graph. Execute each `SELECT` in `sample_queries.sparql` separately for detail reports using the bundled vocabulary.
-
-Use synthetic data for local testing. De-identify the release input upstream. Before publishing real data, agree on the approved de-identified release input and the precision of location and source information. Retain the model revision, extension, shapes and field profile used for each release.
-
-## Reading the code
-
-Follow `form` and `submit` in `app.py` first. Flask connects a URL to a Python function. A GET asks for a page; a POST submits data or requests a change. Jinja fills an HTML template with the values passed by that function. The signed session cookie carries the user's role between requests.
-
-In RDF, one **triple** says something about a subject using a property and a value. An **IRI** identifies a resource or property; a **literal** holds a value such as an integer. **Turtle** is a text notation for these statements. The ontology declares classes and properties using RDF Schema and OWL; SKOS groups vocabulary concepts into schemes. SafeLine reads these declarations directly. **JSON Schema** checks a submitted record; **SHACL** checks a graph; **SPARQL** queries or updates graph data.
-
-Try tracing `victim_age` from the configuration through `input_schema.field_schema`, the form, `schema.parse_value`, and `csv_reports_to_rdf.csv_to_hds_graph`. The all-fields fixture in `tests/fixtures/` gives a worked CSV and its expected RDF.
-
-## Code structure
-
-| File | Responsibility |
-| --- | --- |
-| `app.py` | Flask routes, role checks and publication to AllegroGraph. |
-| `hds_mapping.py` | Identify report entities and expand the field profile’s RDF prefixes. |
-| `hds_model.py` | Load the CDM and extension, check compatibility and manage the remote cache. |
-| `ontology_browser.py` | Describe the active terms, trace constraints to their sources and suggest field bindings. |
-| `input_schema.py` | Generate JSON Schema from the model, field profile and SHACL. |
-| `templates/base.html`, `templates/form.html` | Shared Bootstrap layout and schema-driven reporter controls. |
-| `schema.py` | Parse values and validate submitted data. |
-| `report_csv.py` | Read reports and safely update CSV files. |
-| `csv_reports_to_rdf.py` | Convert CSV values into RDF and validate the release with SHACL. |
-
-## Tests
+Follow a submission through `app.py` (role and route), `templates/form.html` (HTML controls), `schema.py` (typed values and limits), and `report_csv.py` (safe save). Follow publication through `hds_model.py` (model selection) and `csv_reports_to_rdf.py` (triples and validation). An RDF triple links a subject to a value via a property. A SHACL shape tests rules about those triples. The reference CSV and expected RDF in `tests/fixtures/` show a complete example.
 
 ```sh
 python -m unittest discover -s tests -v
 python tests/run_local_allegrograph.py
 ```
 
-The first command runs the automated tests with synthetic data. The second requires Docker and uses a disposable AllegroGraph instance to check publication, republication, persistence after restart and isolation of other named graphs. It uses its own repository and credentials and removes the test container and volumes afterwards.
+The first command runs 12 offline functional tests. Five cover the official model, cache, fallback and CSV-to-RDF release. Seven exercise the Flask routes for sign-in, form capture, model inspection and publication. They use temporary files and the bundled upstream Turtle pair. The publication test runs the outgoing SPARQL in an in-memory RDF dataset and reads back the incident and victim totals.
 
-For manual acceptance, submit a synthetic report, inspect it as a reviewer, publish twice and verify the aggregate before and after restarting AllegroGraph.
-
-<details>
-<summary>Upgrading an existing installation</summary>
-
-- Patch 36 uses one cache, `official.zip`. On the first run it fetches the official pair or uses the local fallback. Older hashed JSON caches are ignored. If you previously used separate model and shape URLs, select the official archive or place both files in a local directory, set `HDS_MODEL_SOURCE` to the CDM path and clear `HDS_SHARED_SHAPES`. A nonempty obsolete shape setting stops model loading so a custom validation policy cannot silently disappear.
-- For a custom patch-34 profile, keep the CSV keys, capture options and classification categories. Replace each bare term with its actual property IRI or prefixed name, then remove `namespace` and `termOverrides`. The bundled profile shows all 23 property bindings. Local SHACL and custom queries must name those actual terms explicitly.
-- The official HDS namespace replaces the provisional namespace. Existing CSV column names and report identifiers are preserved. Previously published graphs still contain their original IRIs. Regenerate into a separate named graph and compare counts and detail queries before switching consumers.
-- If an interrupted save leaves a `reports.csv.lock` file, stop all app workers before clearing it. Handle any leftover temporary CSV as report data.
-
-</details>
+The second command runs the separate live acceptance scenario. It requires Docker and uses a disposable, loopback-only AllegroGraph 9.0.3. It tests publication, repeat publication, a correction, invalid releases, isolation of other graphs and persistence after restart. For the persistent environment, restart the service and confirm its repository and aggregate survive. Use synthetic data for these checks.
 
 See [LICENSE](LICENSE) for reuse terms.

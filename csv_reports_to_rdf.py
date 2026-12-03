@@ -5,23 +5,34 @@ from urllib.parse import quote
 from pyshacl import validate
 from schema import parse_value
 from report_csv import ReportCsvError, read_header, read_records
-from hds_mapping import ENTITY_LINKS, REPORT_CLASSES, HDS, SAFELINE, GEO, SCHEMA
+from hds_mapping import HDS, SAFELINE, GEO, SCHEMA, load_profile, property_iri
 from hds_model import load_active_model
 from rdflib import Graph, Literal, RDF, SH, XSD, URIRef
 
+# Each supported input type has one spelling in RDF (e.g. a coordinate is an xsd:float).
+RDF_TYPES = {"string": XSD.string, "integer": XSD.integer, "number": XSD.float,
+             "boolean": XSD.boolean, "date": XSD.date, "date-time": XSD.dateTime}
 BASE = "http://fieldlab2.org/data/"
 
 
-def csv_to_hds_graph(csv_file, profile, schema):
-    """Return an RDF graph for csv_file using schema bindings. The profile supplies the incident classification categories."""
+def csv_to_hds_graph(csv_file, profile):
+    """Return an RDF graph for csv_file using configured column names, entities and RDF properties."""
     graph = Graph()
     seen = set()
-    # Related resource identifiers must stay stable across releases, including historical perpetrator IDs.
-    prefixes = {"Location": "location_", "Victim": "victim_", "Perpetrator": "perp_", "Publication": "publication_"}
+    # Resolve each RDF property once. RDFLib needs a URIRef for a predicate, not its short text name.
+    bindings = {}
+    entities = profile["entities"]
+    for column, field in profile["fields"].items():
+        if column != "incident_id":
+            bindings[column] = property_iri(field["term"])
+    prefixes = []
+    for entity in entities.values():
+        if "idPrefix" in entity:
+            prefixes.append(entity["idPrefix"])
     with open(csv_file, newline="", encoding="utf-8-sig") as source:
         reader = csv.reader(source, strict=True)
         # Stop on an unapproved or duplicate CSV key before it can silently drop or publish a value.
-        headers = read_header(reader, schema["properties"])
+        headers = read_header(reader, profile["fields"])
         for row in read_records(reader, headers):
             identifier = row.get("incident_id")
             if not identifier or not identifier.strip() or identifier in seen:
@@ -29,26 +40,25 @@ def csv_to_hds_graph(csv_file, profile, schema):
             seen.add(identifier)
             # Encode spaces, slashes and other special characters as part of one identifier.
             identifier = quote(identifier, safe="")
-            if identifier.startswith(tuple(prefixes.values())):
+            if identifier.startswith(tuple(prefixes)):
                 raise ValueError("Incident ID conflicts with the related entity namespace")
             incident = URIRef(BASE + identifier)
-            subjects = {HDS.Incident: incident}
-            # rdf:type names the class of a resource. Each related node gets its own
-            # identifier and is linked to the incident so fields have an unambiguous owner.
-            graph.add((incident, RDF.type, HDS.Incident))
-            for entity, link in ENTITY_LINKS.items():
-                subject = URIRef(BASE + prefixes[entity] + identifier)
-                subjects[REPORT_CLASSES[entity]] = subject
-                graph.add((incident, link, subject))
-                graph.add((subject, RDF.type, REPORT_CLASSES[entity]))
+            subjects = {}
+            # Each related resource gets a stable ID and a link from the incident. The JSON names its class.
+            for name, entity in entities.items():
+                subject = incident
+                if "link" in entity:
+                    subject = URIRef(BASE + entity["idPrefix"] + identifier)
+                    graph.add((incident, property_iri(entity["link"]), subject))
+                subjects[name] = subject
+                graph.add((subject, RDF.type, property_iri(entity["class"])))
 
-            for column, definition in schema["properties"].items():
-                if column == "incident_id":
-                    continue
+            for column, predicate in bindings.items():
+                definition = profile["fields"][column]
                 value = row.get(column)
                 if value is None or value == "":
                     continue
-                if value == definition.get("x-csv-missing"):
+                if value == definition.get("legacyMissing"):
                     continue
                 try:
                     # Use the same decimal, boolean and calendar-date parsing rules as report capture.
@@ -57,21 +67,17 @@ def csv_to_hds_graph(csv_file, profile, schema):
                     raise ReleaseValidationError(str(exc)) from exc
                 if parsed == "":
                     continue
-                if "enum" in definition and parsed not in definition["enum"]:
-                    raise ReleaseValidationError(f"{column} must be one of the configured choices.")
-                if parsed == definition.get("x-omit-from-rdf"):
+                if parsed == definition.get("omitFromRdf"):
                     continue
-                datatype = URIRef(definition["x-rdf-datatype"])
-                # Keep string literals plain and retain sub-microsecond timestamp precision.
+                datatype = RDF_TYPES[definition["type"]]
+                # Plain text has no explicit datatype. Keep timestamp precision when serializing typed literals.
                 if datatype == XSD.string:
                     literal = Literal(parsed)
                 else:
                     literal = Literal(parsed, datatype=datatype, normalize=datatype != XSD.dateTime)
-                # Convert schema identifier strings back to RDF resources so the correct linked node owns this literal.
-                entity = URIRef(definition["x-rdf-class"])
-                predicate = URIRef(definition["x-rdf-property"])
-                graph.add((subjects[entity], predicate, literal))
-                if (entity == HDS.Incident and predicate == SAFELINE.violenceType
+                subject = subjects[definition["entity"]]
+                graph.add((subject, predicate, literal))
+                if (subject == incident and predicate == SAFELINE.violenceType
                         and str(literal) in profile["sexualViolenceCategories"]):
                     # This approved local violence category also has an official, broader HDS classification.
                     graph.add((incident, HDS.incidentDomain, HDS.sexualViolence))
@@ -88,9 +94,10 @@ class ReleaseValidationError(ValueError):
 
 def validated_graph(csv_file, *, for_allegrograph=False):
     """Check the vocabulary, convert the CSV, then validate before any caller writes."""
-    active = load_active_model()
+    profile = load_profile()
+    active = load_active_model(profile)
     try:
-        graph = csv_to_hds_graph(csv_file, active.profile, active.schema)
+        graph = csv_to_hds_graph(csv_file, profile)
     except ReportCsvError as exc:
         raise ReleaseValidationError(str(exc)) from exc
     except csv.Error as exc:
@@ -111,10 +118,10 @@ def validated_graph(csv_file, *, for_allegrograph=False):
         # A result identifies its source rule. Return a configured local message
         # or a generic failure; the raw report can contain sensitive CSV values.
         for rule in report.objects(None, SH.sourceShape):
-            message = active.local_shapes.value(rule, SH.message)
+            message = active.sources["SafeLine SHACL"].value(rule, SH.message)
             if message is not None:
                 raise ReleaseValidationError(str(message))
-            if (rule, None, None) in active.shared_shapes:
+            if (rule, None, None) in active.sources["Shared HDS SHACL"]:
                 raise ReleaseValidationError("Release failed shared HDS SHACL validation.")
         raise ReleaseValidationError("Release failed SafeLine SHACL validation.")
     # A legal RDF integer can still exceed this database version’s storage ceiling. Check before sending any update.

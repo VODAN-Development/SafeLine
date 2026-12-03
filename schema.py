@@ -1,101 +1,102 @@
-"""Normalize scalar values from HTML and CSV using the generated input schema."""
-import math
-import sys
+"""Read one form or CSV value using the type and limits in direct-hds.json."""
 from datetime import date
+import math
 from decimal import Decimal, InvalidOperation
+import sys
 from uuid import uuid4
 
-from jsonschema import Draft202012Validator, FormatChecker
-
-# jsonschema uses the installed RFC 3339 checker for timestamp strings.
-FORMATS = FormatChecker()
+from rfc3339_validator import validate_rfc3339
 
 
 def parse_value(column, text, field):
-    """Convert one HTML or CSV string to the Python type in field. Raise a column-specific error on invalid input."""
-    if field["type"] == "boolean":
-        # Browsers send strings. Accept the boolean spellings already present in historical report files.
-        if text.lower() in ("true", "1"):
-            return True
-        if text.lower() in ("false", "0"):
-            return False
-        raise ValueError(f"{column} must be a boolean.")
-    # CSVs may contain 2.0 for a count. Decimal distinguishes a whole number
-    # from a fractional one without silently rounding through a float.
-    if field["type"] == "integer":
+    """Return a typed value or a field-specific error. Error messages never echo report contents."""
+    kind = field["type"]
+    value = text
+    if kind == "integer":
         try:
+            # Decimal preserves all digits in historical counts such as 2.0 and 1.2e2.
             number = Decimal(text)
             if not number.is_finite() or number != number.to_integral_value():
                 raise ValueError
-            # Reject an exponent that would expand past Python's integer-to-CSV limit.
-            limit = sys.get_int_max_str_digits()
-            if limit and number.adjusted() >= limit:
+            # A tiny input such as 1e99999999 must not expand into a huge integer in memory.
+            # adjusted() counts digits before the decimal point, minus one.
+            limit = sys.get_int_max_str_digits() or sys.int_info.default_max_str_digits
+            if number.adjusted() >= limit and number:
                 raise ValueError
-            return int(number)
-        except (ValueError, InvalidOperation):
-            raise ValueError(f"{column} must be a whole number.") from None
-    if field["type"] == "number":
+            value = int(number)
+        except (InvalidOperation, ValueError):
+            raise ValueError(f"{column} must be a whole number within the supported size.") from None
+    elif kind == "number":
         try:
-            # NaN and infinity are valid Python floats but cannot be geographic coordinates or JSON numbers.
-            number = float(text)
-            if not math.isfinite(number):
+            value = float(text)
+            # Python accepts infinity and NaN; these are not measurements.
+            if not math.isfinite(value):
                 raise ValueError
-            return number
         except ValueError:
-            raise ValueError(f"{column.capitalize()} must be a finite number.") from None
-    # HTML and CSV both carry dates as text. Use the same calendar and timestamp
-    # rules as the JSON Schema validator before constructing an RDF literal.
-    kind = field.get("format")
-    if kind == "date-time":
-        text = text.upper()  # Normalize t/z while preserving every fractional second.
-        if not FORMATS.conforms(text, kind):
+            raise ValueError(f"{field['title']} must be a finite number.") from None
+    elif kind == "date":
+        try:
+            # Round-tripping through ISO format also rejects compact dates and ISO week dates.
+            if date.fromisoformat(text).isoformat() != text:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{column} must be a calendar date in YYYY-MM-DD format.") from None
+    elif kind == "date-time":
+        value = text.upper()
+        if not validate_rfc3339(value):
             raise ValueError(f"{column} must be an RFC 3339 timestamp with a timezone.")
-    if kind == "date" and not FORMATS.conforms(text, kind):
-        raise ValueError(f"{column} must be a valid calendar date in YYYY-MM-DD format.")
+    elif kind == "boolean":
+        if text.lower() in ("true", "1"):
+            value = True
+        elif text.lower() in ("false", "0"):
+            value = False
+        else:
+            raise ValueError(f"{column} must be a boolean.")
+    elif kind != "string":
+        raise ValueError(f"Unknown input type for {column}: {kind}")
     if "enum" in field:
-        return text.strip()
-    return text
+        # Legacy choice cells may have padding; a blank cell represents a missing optional value.
+        if isinstance(value, str):
+            value = value.strip()
+        if value != "" and value not in field["enum"]:
+            raise ValueError(f"{column} must be one of the configured choices.")
+    if "minLength" in field and len(value) < field["minLength"]:
+        raise ValueError(f"{field['title']} is too short.")
+    if "minimum" in field and value < field["minimum"]:
+        raise ValueError(f"{field['title']} must be at least {field['minimum']}.")
+    if "maximum" in field and value > field["maximum"]:
+        raise ValueError(f"{field['title']} must be at most {field['maximum']}.")
+    return value
 
 
-def validate_and_transform(form, schema):
-    """Read submitted form values, generate configured defaults and return the normalized record and its validation messages."""
-    properties = schema["properties"]
+def validate_and_transform(form, fields):
+    """Read Flask's submitted controls using the configured fields. Return a record and any errors."""
     record = {}
     errors = []
-    # Flask stores repeated values under the same name. Reading just form[name]
-    # would silently discard extras from a malformed submission.
     for name in form:
-        if name not in properties:
+        if name not in fields:
             errors.append(f"Unrecognized reporting field: {name}")
+        # A normal HTML control sends one value. Taking only the first would drop data.
         elif len(form.getlist(name)) != 1:
             errors.append(f"Multiple values supplied for {name}.")
-
-    for name, field in properties.items():
-        if field.get("readOnly") and name in form:
+    for name, field in fields.items():
+        if not field.get("visible", True) and name in form:
             errors.append(f"{name} cannot be supplied by the reporter.")
             continue
         text = form.get(name, "").strip()
+        if not text:
+            if field.get("generate") == "incident-id":
+                # A random identifier contains no personal information from the report.
+                text = f"INC-{uuid4().hex[:8].upper()}"
+            elif field.get("generate") == "today":
+                text = date.today().isoformat()
+            elif "default" in field:
+                text = str(field["default"])
+            elif field.get("required"):
+                errors.append(f"{field['title']} is required.")
         if text:
             try:
                 record[name] = parse_value(name, text, field)
             except ValueError as exc:
                 errors.append(str(exc))
-        elif field.get("x-generate") == "incident-id":
-            # uuid4 uses random bytes, avoiding any identifying information in an automatically assigned ID.
-            record[name] = f"INC-{uuid4().hex[:8].upper()}"
-        elif field.get("x-generate") == "today":
-            # Use the server calendar on submission, even when the form was opened yesterday.
-            record[name] = date.today().isoformat()
-        elif "default" in field:
-            record[name] = field["default"]
-
-    # JSON Schema checks the typed record as a whole; FormatChecker also checks dates.
-    validator = Draft202012Validator(schema, format_checker=FORMATS)
-    for error in validator.iter_errors(record):
-        if error.validator == "required":
-            errors.append(error.message)
-        else:
-            # The first validation path element is the CSV field name. Keep the submitted value out of the error.
-            field = next(iter(error.path), "record")
-            errors.append(f"{field} does not satisfy {error.validator}")
     return record, errors

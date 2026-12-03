@@ -37,7 +37,7 @@ def read_records(reader, columns):
 
 
 def save_report(filename, record, properties):
-    """Write record under the schema column names in properties. Replace filename only after every old row has been preserved."""
+    """Write record under the configured column names in properties. Replace filename only after every old row has been preserved."""
     path = Path(filename)
     # Serialize writers across Flask workers on both Windows and Linux.
     lock = path.with_name(path.name + ".lock")

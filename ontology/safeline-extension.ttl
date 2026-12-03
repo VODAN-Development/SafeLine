@@ -116,3 +116,7 @@ safeline:url a owl:DatatypeProperty ;
 schema:datePublished a rdf:Property .
 geo:lat a rdf:Property .
 geo:long a rdf:Property .
+
+# The shared model uses this external class in its shapes. Name the Dublin Core
+# class here as well so the converter can check its identifier in the vocabulary.
+dcterms:Location a rdfs:Class .
