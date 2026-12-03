@@ -10,12 +10,13 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from hds_mapping import incident_counts_query
+from hds_mapping import ROOT
 import app as web
 import requests
 
 
 def main(disposable_graph=None):
+    """Exercise real HTTP publication to a local repository. Keep the two test graphs for restart checks only when disposable_graph is set."""
     if urlsplit(web.AG_BASE_URL or "").hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise SystemExit("Set AG_BASE_URL to the local test server.")
     if not all([web.AG_REPO, web.AG_USER, web.AG_PASSWORD]):
@@ -28,6 +29,7 @@ def main(disposable_graph=None):
     other = target + ":other"
 
     def query(sparql, results=False):
+        """Send SPARQL to this test repository. Return decoded JSON for a query requesting results."""
         headers = {"Accept": "application/sparql-results+json"} if results else {}
         response = requests.post(url, data={"query": sparql, "infer": "false"}, headers=headers,
                                  auth=auth, timeout=20)
@@ -35,11 +37,14 @@ def main(disposable_graph=None):
         if results:
             return response.json()
 
+    # The Flask test client calls real routes in this process. Only the CSV and
+    # graph names are temporary; SPARQL updates go to the actual local server.
     with TemporaryDirectory() as temp, patch.object(web, "CSV_FILE", str(Path(temp) / "test.csv")), \
-         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="", SAFELINE_EXTENSION="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
+         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="ontology/hds-cdm.ttl", SAFELINE_EXTENSION="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
          patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
-        aggregate = incident_counts_query()
+        aggregate = (ROOT / "queries/hds-incident-counts.rq").read_text(encoding="utf-8")
         client = web.app.test_client()
+        # Set the role in a signed test session; access-control tests exercise the real login separately.
         with client.session_transaction() as session:
             session["role"] = "reporter"
         data = dict(incident_id="TEST-01", incident_date="2026-01-02",
@@ -63,6 +68,7 @@ def main(disposable_graph=None):
                         writer.writerow(data)
                 response = client.post("/convert_and_upload_allegrograph")
                 assert response.status_code == status, response.json
+                # Read the count back from the server so a successful HTTP status alone cannot pass the test.
                 result = query(aggregate, True)
                 rows = [row for row in result["results"]["bindings"] if row["release"]["value"] == target]
                 counts = [(int(row["incidents"]["value"]), int(row["victims"]["value"])) for row in rows]

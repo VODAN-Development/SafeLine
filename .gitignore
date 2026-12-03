@@ -5,6 +5,7 @@ CONTRIBUTING.md
 requirements.txt
 output.ttl
 .venv
+.vscode/
 
 # Environment variables
 .env
@@ -20,4 +21,5 @@ reports.csv.lock
 .DS_Store
 Thumbs.db
 
-.vscode/
+# Local model cache
+/instance/hds-models/

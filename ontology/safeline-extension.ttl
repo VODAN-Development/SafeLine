@@ -1,4 +1,8 @@
-@prefix hds: <urn:safeline:provisional:hds:> .
+# Turtle uses short prefixes for identifiers. “a” assigns a type; semicolons
+# continue describing the same subject. A class names a kind of thing.
+# An object property connects resources. A datatype property stores a literal
+# such as an age. Domain names the owning class; range names the value type.
+@prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
 @prefix safeline: <urn:safeline:extension:> .
 @prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -14,6 +18,8 @@ safeline:Victim a owl:Class .
 safeline:Perpetrator a owl:Class .
 safeline:Publication a owl:Class .
 
+# The converter creates stable identifiers for the three detail nodes below.
+# The fourth link, schema:location, already exists in the official HDS profile.
 # Links from an incident
 safeline:hasVictim a owl:ObjectProperty ;
     rdfs:domain hds:Incident ;
@@ -77,6 +83,8 @@ safeline:camp a owl:DatatypeProperty ;
     rdfs:domain dcterms:Location ;
     rdfs:range xsd:string .
 
+# A victim detail node describes recorded attributes at incident level.
+# Count people via hds:victimCount rather than by counting these nodes.
 # Victim
 safeline:age a owl:DatatypeProperty ;
     rdfs:domain safeline:Victim ;

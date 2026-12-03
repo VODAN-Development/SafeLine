@@ -1,15 +1,17 @@
 # Run each SELECT separately. These examples use the bundled HDS profile.
 # GRAPH ?release keeps counts separate for each AllegroGraph publication.
 
+# COUNT(DISTINCT ...) counts each incident once per category, even if another link repeats.
 # Incidents by violence category
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:violenceType ?category . } }
 GROUP BY ?release ?category
 
+# A slash follows two links: from the incident to its location, then to that location’s town.
 # Incidents by town
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 PREFIX schema: <http://schema.org/>
 SELECT ?release ?town (COUNT(DISTINCT ?incident) AS ?incidents)
@@ -18,29 +20,31 @@ GROUP BY ?release ?town
 
 # Incidents by recorded victim gender. The CSV gives one gender per record,
 # so its incident-level victim count cannot be apportioned among individuals.
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasVictim/safeline:gender ?gender . } }
 GROUP BY ?release ?gender
 
 # Incidents by reported perpetrator affiliation
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?affiliation (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasPerpetrator/safeline:affiliation ?affiliation . } }
 GROUP BY ?release ?affiliation
 
+# BIND gives the calculated year a variable name for grouping.
 # Incidents by calendar year
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
 GROUP BY ?release ?year
 ORDER BY ?release ?year
 
+# OPTIONAL leaves an unrecorded value empty without removing the incident from the results.
 # Incident details including incomplete records
-PREFIX hds: <urn:safeline:provisional:hds:>
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX safeline: <urn:safeline:extension:>
 PREFIX schema: <http://schema.org/>
 SELECT ?release ?incident ?date ?category ?town ?victims ?affiliation

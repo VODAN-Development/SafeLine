@@ -1,10 +1,12 @@
-PREFIX Incident: <urn:safeline:provisional:hds:Incident>
-PREFIX victimCount: <urn:safeline:provisional:hds:victimCount>
+# A variable starts with ?. GRAPH selects a named release. Each GROUP BY row
+# counts distinct incidents and sums their recorded victim counts.
+# OPTIONAL keeps incidents that have no recorded count in the incident total.
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 SELECT ?release (COUNT(DISTINCT ?incident) AS ?incidents) (SUM(?count) AS ?victims)
 WHERE {
   GRAPH ?release {
-    ?incident a Incident: .
-    OPTIONAL { ?incident victimCount: ?count }
+    ?incident a hds:Incident .
+    OPTIONAL { ?incident hds:victimCount ?count }
   }
 }
 GROUP BY ?release

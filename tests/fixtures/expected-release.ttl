@@ -1,6 +1,6 @@
 @prefix data: <http://fieldlab2.org/data/> .
 @prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
-@prefix hds: <urn:safeline:provisional:hds:> .
+@prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
 @prefix schema: <http://schema.org/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix safeline: <urn:safeline:extension:> .
