@@ -1,0 +1,2 @@
+incident_id,org_id,input_by,date_received,date_recorded,country,state,town,village,camp,latitude,longitude,incident_date,incident_time_range,violence_type,short_desc,num_victims,victim_age,victim_gender,num_perpetrators,perp_affiliation,pub_type,pub_date,pub_link
+TEST,test-org_id,test-input_by,2024-02-29,2024-02-29,test-country,test-state,test-town,test-village,test-camp,23,12,2024-02-29,Night,Sexual Assault,test-short_desc,2,35,Unknown,1,test-perp_affiliation,test-pub_type,2024-02-29,test-pub_link

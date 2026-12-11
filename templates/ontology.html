@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% set page_title = "SafeLine · Ontology Browser" %}
+{% set report_role = "Administrator" %}
+{% block styles %}
+main { max-width: 62rem; margin: auto; padding: 1.5rem 1rem; }
+details { border-bottom: 1px solid #c8d2dc; padding: .8rem 0; }
+summary { font-weight: 600; cursor: pointer; }
+.field-list { list-style: none; padding: 0; }
+.field-list li { padding: .55rem 0; border-top: 1px solid #e8edf1; }
+code, pre { overflow-wrap: anywhere; white-space: pre-wrap; }
+pre { max-height: 25rem; overflow: auto; padding: 1rem; background: #f3f6fa; }
+{% endblock %}
+{% block content %}
+<main>
+<h1>Ontology Browser</h1>
+{% if active %}
+<h2>Reporting form</h2>
+<p>Open a section to see what SafeLine records. Field names in code are the column names in the CSV.</p>
+{# Read the same fields as the reporter page, including dates assigned by the server. #}
+{% set type_names = {'string':'Text', 'integer':'Whole number', 'number':'Decimal number',
+                     'date':'Calendar date', 'date-time':'Timestamp with timezone', 'boolean':'Yes or no'} %}
+{% for section, fields in sections.items() %}
+{% set options = profile.sections.get(section, {}) %}
+<details>
+    <summary>{{ options.get('title', section) }} ({{ fields|length }})</summary>
+    {% if options.description %}<p>{{ options.description }}</p>{% endif %}
+    <ul class="field-list">
+    {% for name, field in fields.items() %}
+        <li><strong>{{ field.title }}</strong> · <code>{{ name }}</code><br>
+        {% if not field.get('visible', true) %}Recorded automatically
+        {% elif field.generate %}Generated if left blank
+        {% elif field.required %}Required
+        {% else %}Optional{% endif %}
+        · {{ 'Choice list' if field.enum else type_names[field.type] }}
+        {% if field.generate == 'today' %} · Defaults to the registration date{% endif %}
+        {% if 'minimum' in field %} · Minimum {{ field.minimum }}{% endif %}
+        {% if 'maximum' in field %} · Maximum {{ field.maximum }}{% endif %}
+        {% if 'default' in field %} · Default {{ field.default }}{% endif %}
+        {% if field.enum %}<br>Choices: {{ field.enum|join(', ') }}{% endif %}
+        {% if field.description %}<br>{{ field.description }}{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</details>
+{% endfor %}
+<h2 class="mt-4">Add a form field</h2>
+<p>A maintainer chooses the CSV name, input type and reporting entity in <code>config/direct-hds.json</code>.
+Check the intended meaning and validation rules in the sources below. New vocabulary terms appear there automatically.
+They become form fields only after a configuration edit.</p>
+<details><summary>See a configured field as an example</summary>
+    {# Render an actual entry from this configuration, so the example remains accurate for a custom profile. #}
+    {% for name, field in profile.fields.items() if field.term %}
+        {% if loop.first %}<p>Copy this member into <code>fields</code> under a new, unused key and adapt its settings.</p>
+        <pre>{{ {name: field}|tojson(indent=2) }}</pre>{% endif %}
+    {% endfor %}
+</details>
+<details><summary>Advanced · vocabulary and validation rules</summary>
+    <p>Each panel contains the full Turtle statements from one active source. Use your browser’s find command inside an open panel.</p>
+    {% for label, turtle in sources.items() %}
+        <details><summary>{{ label }}</summary><pre>{{ turtle }}</pre></details>
+    {% endfor %}
+</details>
+{% else %}<p role="alert">{{ error }}</p>{% endif %}
+<details {% if not active %}open{% endif %}><summary>Model source and refresh</summary>
+{% if active %}
+<dl><dt>Active model source</dt><dd>{{ active.source }}</dd>
+    <dt>Git revision</dt><dd>{{ active.revision or 'Unavailable' }}</dd>
+    <dt>Last successful download</dt><dd>{{ active.last_success|utc_time }}</dd>
+    <dt>Last update check</dt><dd>{{ active.last_check|utc_time }}</dd></dl>
+{% endif %}
+{# Only the administrator's signed session has the token needed for a manual refresh. #}
+<form method="post" action="{{ url_for('refresh_ontology') }}">
+    <input type="hidden" name="token" value="{{ session.refresh_token }}">
+    <button class="btn btn-outline-primary" type="submit">Refresh model now</button>
+</form>
+</details>
+</main>
+{% endblock %}

@@ -10,13 +10,19 @@ Fail-closed design:
 - Without a valid DEID_KEY nothing is uploaded.
 - Values that cannot be generalised (bad date, non-numeric age, ...) are
   left out instead of being passed through unchanged.
+
+The field configuration (config/direct-hds.json) describes what is captured.
+release_profile() derives from it what is published: dropped fields removed,
+generalised fields re-typed and mapped to their de-identified RDF terms.
 """
 
+import copy
 import hashlib
 import hmac
 import math
-import os
 from datetime import datetime
+
+from hds_mapping import project_settings
 
 # ---------------------------------------------------------------------------
 # Rules per field. Actions:
@@ -91,7 +97,7 @@ MIN_KEY_LENGTH = 32
 _EMPTY = {"", "None", "none", "null", "nan"}
 
 
-class DeidentificationError(Exception):
+class DeidentificationError(ValueError):
     """Raised when de-identification cannot be done safely."""
 
 
@@ -101,13 +107,14 @@ def load_key():
     Fails closed: without a key nothing is uploaded, rather than uploading
     the real incident IDs.
     """
-    key = os.getenv(KEY_ENV_VAR, "").strip()
+    settings = project_settings()
+    key = (settings.get(KEY_ENV_VAR) or "").strip()
     if len(key) < MIN_KEY_LENGTH:
         raise DeidentificationError(
             f"{KEY_ENV_VAR} is missing or shorter than {MIN_KEY_LENGTH} characters. "
             "Set it in .env before uploading (see .env.example)."
         )
-    if key == os.getenv("SECRET_KEY", "").strip():
+    if key == (settings.get("SECRET_KEY") or "").strip():
         raise DeidentificationError(f"{KEY_ENV_VAR} must be different from SECRET_KEY.")
     return key.encode("utf-8")
 
@@ -203,3 +210,39 @@ def deidentify_row(row, key):
         if result is not None:
             out[OUTPUT_FIELD.get(action, field)] = result
     return out
+
+
+# How a generalised field is described in the release. Keys are DEID_RULES actions;
+# each value overrides the captured field definition for the published value.
+RELEASE_FIELDS = {
+    "month": {"type": "year-month"},
+    "age_band": {"title": "Victim age group", "type": "string", "term": "safeline:ageGroup",
+                 "enum": [label for _, _, label in AGE_BANDS]},
+    "reporting_delay": {"title": "Reporting delay", "type": "string", "entity": "Incident",
+                        "term": "safeline:reportingDelay", "enum": [label for _, _, label in DELAY_BANDS]},
+}
+# Captured limits and markers that no longer apply once a value is generalised.
+_CAPTURE_ONLY = ("minimum", "maximum", "minLength", "legacyMissing", "default", "generate")
+
+
+def release_profile(profile):
+    """Return the field configuration for de-identified rows (what deidentify_row produces).
+
+    Only fields with a non-drop rule are kept, so the release can never contain a
+    field that has no de-identification decision.
+    """
+    release = copy.deepcopy(profile)
+    fields = {}
+    for name, field in profile["fields"].items():
+        action = DEID_RULES.get(name, "drop")
+        if action == "drop":
+            continue
+        out_name = OUTPUT_FIELD.get(action, name)
+        definition = copy.deepcopy(field)
+        if action in RELEASE_FIELDS:
+            for option in _CAPTURE_ONLY:
+                definition.pop(option, None)
+            definition.update(RELEASE_FIELDS[action])
+        fields[out_name] = definition
+    release["fields"] = fields
+    return release

@@ -1,0 +1,22 @@
+name: safeline-dev
+services:
+  allegrograph:
+    image: franzinc/agraph:v9.0.3
+    container_name: safeline-dev-agraph
+    shm_size: 2g
+    ports:
+      # The launcher gets the host port from AG_BASE_URL. Keep access on this computer.
+      - "127.0.0.1:${SAFELINE_DEV_PORT:-10035}:10035"
+    environment:
+      AGRAPH_SUPER_USER: ${AG_USER:?Set AG_USER in .env}
+      AGRAPH_SUPER_PASSWORD: ${AG_PASSWORD:?Set AG_PASSWORD in .env}
+    volumes:
+      - data:/agraph/data
+      - settings:/agraph/etc
+
+# Use the same physical volume names as the original development launcher.
+volumes:
+  data:
+    name: safeline-dev-agraph-data
+  settings:
+    name: safeline-dev-agraph-etc

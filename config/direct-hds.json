@@ -1,0 +1,240 @@
+{
+  "entities": {
+    "Incident": {
+      "class": "hds:Incident"
+    },
+    "Location": {
+      "class": "dcterms:Location",
+      "link": "schema:location",
+      "idPrefix": "location_"
+    },
+    "Victim": {
+      "class": "safeline:Victim",
+      "link": "safeline:hasVictim",
+      "idPrefix": "victim_"
+    },
+    "Perpetrator": {
+      "class": "safeline:Perpetrator",
+      "link": "safeline:hasPerpetrator",
+      "idPrefix": "perp_"
+    },
+    "Publication": {
+      "class": "safeline:Publication",
+      "link": "safeline:hasSource",
+      "idPrefix": "publication_"
+    }
+  },
+  "sexualViolenceCategories": [
+    "Rape",
+    "Sexual Assault"
+  ],
+  "sections": {
+    "Publication": {
+      "title": "Source / Publication details",
+      "description": "Optional. Enter the type, publication date and link of the source document on which this incident report is based.",
+      "collapsed": true
+    }
+  },
+  "fields": {
+    "incident_id": {
+      "title": "Incident ID",
+      "type": "string",
+      "section": "Report",
+      "generate": "incident-id",
+      "required": true,
+      "minLength": 1
+    },
+    "org_id": {
+      "title": "Organisation ID",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:organisationId",
+      "section": "Report"
+    },
+    "input_by": {
+      "title": "Input by",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:inputBy",
+      "section": "Report",
+      "description": "Person who entered the report."
+    },
+    "date_received": {
+      "title": "Date received",
+      "type": "date",
+      "entity": "Incident",
+      "term": "safeline:dateReportReceived",
+      "section": "Report",
+      "generate": "today",
+      "description": "When the report reached the organisation."
+    },
+    "date_recorded": {
+      "title": "Date recorded",
+      "type": "date",
+      "entity": "Incident",
+      "term": "safeline:dateReportRecorded",
+      "section": "Report",
+      "generate": "today",
+      "visible": false,
+      "description": "When SafeLine registered the report."
+    },
+    "country": {
+      "title": "Country",
+      "type": "string",
+      "entity": "Location",
+      "term": "safeline:country"
+    },
+    "state": {
+      "title": "State",
+      "type": "string",
+      "entity": "Location",
+      "term": "safeline:state"
+    },
+    "town": {
+      "title": "Town",
+      "type": "string",
+      "entity": "Location",
+      "term": "safeline:town"
+    },
+    "village": {
+      "title": "Village",
+      "type": "string",
+      "entity": "Location",
+      "term": "safeline:village"
+    },
+    "camp": {
+      "title": "Camp",
+      "type": "string",
+      "entity": "Location",
+      "term": "safeline:camp"
+    },
+    "latitude": {
+      "title": "Latitude",
+      "type": "number",
+      "entity": "Location",
+      "term": "geo:lat",
+      "legacyMissing": "None",
+      "minimum": -90,
+      "maximum": 90
+    },
+    "longitude": {
+      "title": "Longitude",
+      "type": "number",
+      "entity": "Location",
+      "term": "geo:long",
+      "legacyMissing": "None",
+      "minimum": -180,
+      "maximum": 180
+    },
+    "incident_date": {
+      "title": "Incident date",
+      "type": "date",
+      "entity": "Incident",
+      "term": "safeline:incidentDate",
+      "required": true,
+      "description": "Calendar date of the incident."
+    },
+    "incident_time_range": {
+      "title": "Incident time range",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:temporal",
+      "default": "Unknown",
+      "omitFromRdf": "Unknown",
+      "enum": [
+        "Afternoon",
+        "Evening",
+        "Morning",
+        "Night",
+        "Unknown"
+      ]
+    },
+    "violence_type": {
+      "title": "Violence type",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:violenceType",
+      "default": "Other",
+      "enum": [
+        "Domestic Violence",
+        "Other",
+        "Physical Harassment",
+        "Rape",
+        "Sexual Assault",
+        "Verbal Harassment"
+      ]
+    },
+    "short_desc": {
+      "title": "Short description",
+      "type": "string",
+      "entity": "Incident",
+      "term": "dcterms:description",
+      "multiline": true
+    },
+    "num_victims": {
+      "title": "victim count",
+      "type": "integer",
+      "entity": "Incident",
+      "term": "hds:victimCount",
+      "default": 1,
+      "legacyMissing": "None",
+      "minimum": 0,
+      "description": "Total reported victims for this incident. Leave an unknown count blank in an approved release."
+    },
+    "victim_age": {
+      "title": "Victim age",
+      "type": "integer",
+      "entity": "Victim",
+      "term": "safeline:age",
+      "legacyMissing": "None",
+      "minimum": 0,
+      "maximum": 130
+    },
+    "victim_gender": {
+      "title": "Victim gender",
+      "type": "string",
+      "entity": "Victim",
+      "term": "safeline:gender",
+      "default": "Unknown",
+      "enum": [
+        "Female",
+        "Male",
+        "Non-binary",
+        "Unknown"
+      ]
+    },
+    "num_perpetrators": {
+      "title": "Number of perpetrators",
+      "type": "integer",
+      "entity": "Perpetrator",
+      "term": "safeline:numberOfPerpetrators",
+      "legacyMissing": "None",
+      "minimum": 0
+    },
+    "perp_affiliation": {
+      "title": "Perpetrator affiliation",
+      "type": "string",
+      "entity": "Perpetrator",
+      "term": "safeline:affiliation"
+    },
+    "pub_type": {
+      "title": "Publication type",
+      "type": "string",
+      "entity": "Publication",
+      "term": "safeline:publicationType"
+    },
+    "pub_date": {
+      "title": "Publication date",
+      "type": "date",
+      "entity": "Publication",
+      "term": "schema:datePublished"
+    },
+    "pub_link": {
+      "title": "Source link",
+      "type": "string",
+      "entity": "Publication",
+      "term": "safeline:url",
+      "description": "Where the source document can be found."
+    }
+  }
+}
