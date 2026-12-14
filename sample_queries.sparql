@@ -1,5 +1,7 @@
 # Run each SELECT separately. These examples use the bundled HDS profile.
 # GRAPH ?release keeps counts separate for each AllegroGraph publication.
+# Releases are de-identified (R3.4): no town, village, camp, perpetrator affiliation,
+# exact age or exact dates. Use state, age group, reporting delay and incident month.
 
 # COUNT(DISTINCT ...) counts each incident once per category, even if another link repeats.
 # Incidents by violence category
@@ -8,13 +10,13 @@ SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:violenceType ?category . } }
 GROUP BY ?release ?category
 
-# A slash follows two links: from the incident to its location, then to that location’s town.
-# Incidents by town
+# A slash follows two links: from the incident to its location, then to that location’s state.
+# Incidents by state
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX schema: <http://schema.org/>
-SELECT ?release ?town (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/hds:townName ?town . } }
-GROUP BY ?release ?town
+SELECT ?release ?state (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/hds:stateName ?state . } }
+GROUP BY ?release ?state
 
 # Incidents by recorded victim gender. The CSV gives one gender per record,
 # so its incident-level victim count cannot be apportioned among individuals.
@@ -23,17 +25,24 @@ SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
 WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:victimDetails/hds:reportedGender ?gender . } }
 GROUP BY ?release ?gender
 
-# Incidents by reported perpetrator affiliation
+# Incidents by victim age group (an age band, not the exact age)
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-SELECT ?release ?affiliation (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:perpetratorDetails/hds:reportedAffiliation ?affiliation . } }
-GROUP BY ?release ?affiliation
+SELECT ?release ?ageGroup (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:victimDetails/hds:reportedAgeGroup ?ageGroup . } }
+GROUP BY ?release ?ageGroup
 
-# BIND gives the calculated year a variable name for grouping.
+# Incidents by reporting delay (time between incident and report received)
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+SELECT ?release ?delay (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:reportingDelay ?delay . } }
+GROUP BY ?release ?delay
+
+# BIND gives the calculated year a variable name for grouping. The incident month is an
+# xsd:gYearMonth such as "2026-03"; YEAR() only accepts full dates, so take the first 4 characters.
 # Incidents by calendar year
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:incidentMonth ?date . BIND(SUBSTR(STR(?date), 1, 4) AS ?year) } }
 GROUP BY ?release ?year
 ORDER BY ?release ?year
 
@@ -41,15 +50,15 @@ ORDER BY ?release ?year
 # Incident details including incomplete records
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
 PREFIX schema: <http://schema.org/>
-SELECT ?release ?incident ?date ?category ?town ?victims ?affiliation
+SELECT ?release ?incident ?date ?category ?state ?victims ?ageGroup
 WHERE {
   GRAPH ?release {
     ?incident a hds:Incident .
-    OPTIONAL { ?incident hds:incidentDate ?date }
+    OPTIONAL { ?incident hds:incidentMonth ?date }
     OPTIONAL { ?incident hds:violenceType ?category }
-    OPTIONAL { ?incident schema:location/hds:townName ?town }
+    OPTIONAL { ?incident schema:location/hds:stateName ?state }
     OPTIONAL { ?incident hds:victimCount ?victims }
-    OPTIONAL { ?incident hds:perpetratorDetails/hds:reportedAffiliation ?affiliation }
+    OPTIONAL { ?incident hds:victimDetails/hds:reportedAgeGroup ?ageGroup }
   }
 }
 LIMIT 100

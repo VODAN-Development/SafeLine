@@ -1,6 +1,7 @@
 """Run manually against an existing local test repository with synthetic data."""
 import argparse
 import csv
+import io
 import os
 import sys
 from pathlib import Path
@@ -10,6 +11,8 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from cryptography.fernet import Fernet
+from encrypted_csv import EncryptedCSV
 from hds_mapping import ROOT
 import app as web
 import requests
@@ -39,7 +42,10 @@ def main(disposable_graph=None):
 
     # The Flask test client calls real routes in this process. Only the CSV and
     # graph names are temporary; SPARQL updates go to the actual local server.
-    with TemporaryDirectory() as temp, patch.object(web, "CSV_FILE", str(Path(temp) / "test.csv")), \
+    # The reports are stored encrypted, so the test uses its own encrypted file with a new key.
+    # Publishing also needs DEID_KEY (from .env, or set by run_local_allegrograph.py).
+    with TemporaryDirectory() as temp, \
+         patch.object(web, "_store", EncryptedCSV(Path(temp) / "test.csv.enc", Fernet.generate_key())), \
          patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="ontology/hds-cdm.ttl", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
          patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
         aggregate = (ROOT / "queries/hds-incident-counts.rq").read_text(encoding="utf-8")
@@ -62,10 +68,12 @@ def main(disposable_graph=None):
             ]:
                 if correction:
                     data.update(correction)
-                    with open(web.CSV_FILE, "w", newline="", encoding="utf-8") as output:
-                        writer = csv.DictWriter(output, fieldnames=data)
-                        writer.writeheader()
-                        writer.writerow(data)
+                    # Write the corrected report to the encrypted store
+                    output = io.StringIO()
+                    writer = csv.DictWriter(output, fieldnames=data)
+                    writer.writeheader()
+                    writer.writerow(data)
+                    web._store.write_text(output.getvalue())
                 response = client.post("/convert_and_upload_allegrograph")
                 assert response.status_code == status, response.json
                 # Read the count back from the server so a successful HTTP status alone cannot pass the test.

@@ -6,14 +6,17 @@ from urllib.parse import urlsplit
 from csv_reports_to_rdf import ReleaseValidationError, validated_graph
 import csv
 import hashlib
+import io
 import json
-import os
 import requests
 from secrets import token_urlsafe, compare_digest
+from threading import Lock
 from hds_mapping import load_profile, project_settings
 from hds_model import ModelError, load_active_model
-from report_csv import ReportCsvError, read_header, read_records, save_report
+from report_csv import ReportCsvError, read_header, read_records, save_report, write_lock
 from schema import validate_and_transform
+from deidentify import DeidentificationError
+from encrypted_csv import EncryptedCSV
 
 # Flask signs session cookies with SECRET_KEY. Keep passwords out of the cookie.
 # Startup settings give each role its own password and identify the publication server.
@@ -27,11 +30,90 @@ REPORTER_PASS = startup.get("REPORTER_PASSWORD")
 REVIEWER_PASS = startup.get("REVIEWER_PASSWORD")
 ADMIN_PASS = startup.get("ADMIN_PASSWORD")
 
+# --- HTTPS / TLS settings -------------------------------------------------
+# Certificate + key used when Flask serves TLS itself (python app.py).
+TLS_CERT_FILE = startup.get("TLS_CERT_FILE")
+TLS_KEY_FILE = startup.get("TLS_KEY_FILE")
+# Set to 1 when running behind a TLS-terminating reverse proxy (nginx, Render, ...)
+# so the X-Forwarded-Proto header is trusted to detect HTTPS.
+TRUST_PROXY = startup.get("TRUST_PROXY", "0") == "1"
+# Optional CA bundle for verifying upstream servers (e.g. a self-signed AllegroGraph cert).
+# Certificate verification is always on; this only changes which CAs are trusted.
+UPSTREAM_CA_BUNDLE = startup.get("UPSTREAM_CA_BUNDLE") or True
+
 # The app connects URLs to the functions decorated below. Jinja looks in templates/ for their pages.
 app = Flask(__name__)
 app.secret_key = startup.get("SECRET_KEY")
 
-CSV_FILE = "reports.csv"
+if TRUST_PROXY:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
+# Session cookie is only ever sent over HTTPS and is not readable from JS
+app.config.update(
+    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PREFERRED_URL_SCHEME="https",
+)
+
+
+@app.before_request
+def enforce_https():
+    """Redirect any plain-HTTP request to HTTPS (308 keeps POST bodies intact)."""
+    if not request.is_secure:
+        return redirect(request.url.replace("http://", "https://", 1), code=308)
+
+
+@app.after_request
+def set_security_headers(response):
+    """Tell browsers to only ever use HTTPS for this site."""
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+# Hosts where plain http:// is allowed: traffic to them never leaves this machine
+# (e.g. the local AllegroGraph started by scripts/start_local_allegrograph.py).
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def require_https(url, service_name):
+    """Refuse to talk to an upstream service over anything other than HTTPS.
+
+    Exception: http:// to this machine itself (loopback), for local development.
+    """
+    parsed = urlsplit(url or "")
+    if parsed.scheme.lower() == "https":
+        return url
+    if parsed.scheme.lower() == "http" and parsed.hostname in LOOPBACK_HOSTS:
+        return url
+    raise ValueError(f"{service_name} URL must use https:// (got: {url!r})")
+
+
+# Reports are stored encrypted at rest (Fernet, R3.3). Plaintext only exists in memory.
+LEGACY_PLAINTEXT_CSV = "reports.csv"
+CSV_FILE = "reports.csv.enc"
+_store = None
+_store_lock = Lock()
+
+
+def report_store():
+    """Return the encrypted report store, opening it on first use.
+
+    Opening it lazily keeps importing this module free of side effects (tests,
+    tooling). The first use also encrypts an old plaintext reports.csv once and
+    removes it, holding the same writer lock as save_report so no report saved
+    by another worker in the meantime can be overwritten.
+    """
+    global _store
+    with _store_lock:
+        if _store is None:
+            store = EncryptedCSV(CSV_FILE, startup.get("CSV_ENCRYPTION_KEY"))
+            with write_lock(store.path):
+                if store.migrate_plaintext(LEGACY_PLAINTEXT_CSV):
+                    print(f"Encrypted {LEGACY_PLAINTEXT_CSV} -> {CSV_FILE} and removed the plaintext file.")
+            _store = store
+    return _store
 
 def form_version(profile):
     """Return a fingerprint of the field configuration to detect a form left open across an edit."""
@@ -141,15 +223,20 @@ def reviewer():
 
     rows = []
     headers = []
-    if os.path.exists(CSV_FILE) and os.path.getsize(CSV_FILE):
+    try:
+        # Decrypted in memory only
+        text = report_store().read_text()
+    except (RuntimeError, ReportCsvError):
+        app.logger.exception("Could not decrypt the reports")
+        return "Cannot decrypt the stored reports. Check CSV_ENCRYPTION_KEY.", 500
+    if text:
         try:
-            with open(CSV_FILE, newline="", encoding="utf-8-sig") as source:
-                # strict raises on malformed quoting; newline="" in open lets csv handle quoted line breaks.
-                reader = csv.reader(source, strict=True)
-                headers = read_header(reader)
-                rows = list(read_records(reader, headers))
-        except (ReportCsvError, csv.Error, UnicodeError):
-            return "Cannot display this CSV. Check the header, row widths and UTF-8 encoding.", 409
+            # strict raises on malformed quoting; newline="" lets csv handle quoted line breaks.
+            reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+            headers = read_header(reader)
+            rows = list(read_records(reader, headers))
+        except (ReportCsvError, csv.Error):
+            return "Cannot display this CSV. Check the header and row widths.", 409
     return render_template("reviewer.html", headers=headers, rows=rows)
 
 
@@ -174,12 +261,12 @@ def submit():
     if errors:
         return jsonify(success=False, message="Validation failed", errors=errors), 400
     try:
-        save_report(CSV_FILE, record, profile["fields"])
+        save_report(report_store(), record, profile["fields"])
     except ReportCsvError as exc:
         return jsonify(success=False, message=str(exc)), 409
     except (csv.Error, UnicodeError):
         return jsonify(success=False, message="The existing CSV has invalid quoting, field size or encoding."), 409
-    except OSError:
+    except (OSError, RuntimeError):
         app.logger.exception("Could not save report CSV")
         return jsonify(success=False, message="Could not save the report. Check the file and retry."), 503
 
@@ -210,9 +297,24 @@ def convert_and_upload_allegrograph():
     except Exception:
         return jsonify(success=False, message="Invalid release graph IRI."), 500
 
+    # The AllegroGraph API is only reached over HTTPS (or loopback during development).
     try:
-        graph = validated_graph(settings.get("SAFELINE_RELEASE_CSV") or CSV_FILE, for_allegrograph=True)
-    except (ReleaseValidationError, ModelError) as exc:
+        require_https(AG_BASE_URL, "AllegroGraph")
+    except ValueError as exc:
+        return jsonify(success=False, message=str(exc)), 500
+
+    try:
+        release_csv = settings.get("SAFELINE_RELEASE_CSV")
+        if release_csv:
+            # Explicit override: a plaintext CSV chosen by the operator.
+            with open(release_csv, newline="", encoding="utf-8-sig") as source:
+                csv_text = source.read()
+        else:
+            # Default: the encrypted reports, decrypted in memory only.
+            csv_text = report_store().read_text()
+        # Every row is de-identified before conversion (R3.4); fails closed without DEID_KEY.
+        graph = validated_graph(csv_text, for_allegrograph=True)
+    except (ReleaseValidationError, ModelError, DeidentificationError, ReportCsvError) as exc:
         return jsonify(success=False, message=str(exc)), 422
     except Exception:
         return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
@@ -226,13 +328,27 @@ def convert_and_upload_allegrograph():
     update = f"CLEAR SILENT GRAPH {target}; INSERT DATA {{ GRAPH {target} {{ {triples} }} }}"
     try:
         # Send the query and credentials to the configured repository; bound the time the reviewer waits.
+        # verify: TLS certificate is always checked. allow_redirects=False so a
+        # redirect can never silently downgrade the upload (and credentials) to HTTP.
         response = requests.post(url, data={"query": update, "infer": "false"},
-                                 auth=(AG_USER, AG_PASSWORD), timeout=20)
+                                 auth=(AG_USER, AG_PASSWORD), timeout=20,
+                                 verify=UPSTREAM_CA_BUNDLE, allow_redirects=False)
         # Turn an HTTP error response into the same error path as a connection failure.
         response.raise_for_status()
+        # Redirects are not followed, and raise_for_status ignores them: a 3xx means nothing was stored.
+        if response.status_code >= 300:
+            raise requests.exceptions.HTTPError(f"Unexpected redirect {response.status_code}")
     except requests.exceptions.RequestException:
         return jsonify(success=False, message="AllegroGraph release request failed."), 502
     return jsonify(success=True, message="Validated release uploaded to AllegroGraph.")
 
 if __name__ == "__main__":
-    app.run(debug=False)
+    # Fail fast on a missing or wrong CSV_ENCRYPTION_KEY, and migrate an old plaintext file now.
+    report_store()
+    if TLS_CERT_FILE and TLS_KEY_FILE:
+        ssl_context = (TLS_CERT_FILE, TLS_KEY_FILE)
+    else:
+        # Local development only: throwaway self-signed cert (needs the 'cryptography' package).
+        print("WARNING: TLS_CERT_FILE/TLS_KEY_FILE not set, using a temporary self-signed certificate.")
+        ssl_context = "adhoc"
+    app.run(debug=False, ssl_context=ssl_context)

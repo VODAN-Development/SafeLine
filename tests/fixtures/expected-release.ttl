@@ -7,40 +7,37 @@
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 
-data:TEST a hds:Incident ;
-    dcterms:description "test-short_desc" ;
-    hds:dateReportReceived "2024-02-29"^^xsd:date ;
-    hds:dateReportRecorded "2024-02-29"^^xsd:date ;
-    schema:location data:location_TEST ;
-    hds:perpetratorDetails data:perp_TEST ;
-    hds:sourceDocument data:publication_TEST ;
-    hds:victimDetails data:victim_TEST ;
-    hds:incidentDate "2024-02-29"^^xsd:date ;
+# The de-identified release (R3.4) of direct-release.csv. The incident ID is the
+# pseudonym for "TEST" under the DEID_KEY in tests/test_hds_model.py. Town, village,
+# camp, input_by, short_desc, date_recorded, perp_affiliation, pub_date and pub_link
+# are not published; dates become months or a delay band, the age an age band and
+# the coordinates the centre of their 0.5 degree grid cell.
+
+data:SL-C396A242E713C4DF a hds:Incident ;
+    schema:location data:location_SL-C396A242E713C4DF ;
+    hds:perpetratorDetails data:perp_SL-C396A242E713C4DF ;
+    hds:sourceDocument data:publication_SL-C396A242E713C4DF ;
+    hds:victimDetails data:victim_SL-C396A242E713C4DF ;
+    hds:incidentMonth "2024-02"^^xsd:gYearMonth ;
+    hds:reportingDelay "<1 month" ;
     hds:incidentDomain hds:sexualViolence ;
-    hds:enteredByText "test-input_by" ;
     hds:reportingOrganisationId "test-org_id" ;
     hds:timeOfDay "Night" ;
     hds:victimCount 2 ;
     hds:violenceType "Sexual Assault" .
 
-data:location_TEST a dcterms:Location ;
-    geo:lat "23.0"^^xsd:float ;
-    geo:long "12.0"^^xsd:float ;
-    hds:campName "test-camp" ;
+data:location_SL-C396A242E713C4DF a dcterms:Location ;
+    geo:lat "23.25"^^xsd:float ;
+    geo:long "12.25"^^xsd:float ;
     hds:countryName "test-country" ;
-    hds:stateName "test-state" ;
-    hds:townName "test-town" ;
-    hds:villageName "test-village" .
+    hds:stateName "test-state" .
 
-data:perp_TEST a hds:PerpetratorDetails ;
-    hds:reportedAffiliation "test-perp_affiliation" ;
+data:perp_SL-C396A242E713C4DF a hds:PerpetratorDetails ;
     hds:perpetratorCount 1 .
 
-data:publication_TEST a foaf:Document ;
-    schema:datePublished "2024-02-29"^^xsd:date ;
-    dc:type "test-pub_type" ;
-    hds:sourceLocator "test-pub_link" .
+data:publication_SL-C396A242E713C4DF a foaf:Document ;
+    dc:type "test-pub_type" .
 
-data:victim_TEST a hds:VictimDetails ;
-    hds:reportedAgeYears 35 ;
+data:victim_SL-C396A242E713C4DF a hds:VictimDetails ;
+    hds:reportedAgeGroup "35-49" ;
     hds:reportedGender "Unknown" .

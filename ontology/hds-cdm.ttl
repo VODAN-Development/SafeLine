@@ -177,6 +177,12 @@ hds:incidentDate a owl:DatatypeProperty ;
 hds:timeOfDay a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ; rdfs:range xsd:string ;
     rdfs:comment "Reported part of the day in which the incident occurred."@en .
+hds:incidentMonth a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:gYearMonth ;
+    rdfs:comment "Calendar month in which the incident is reported to have occurred. A de-identified release can publish this instead of hds:incidentDate."@en .
+hds:reportingDelay a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Band for the time between the incident and the day the report was received, such as \"<1 month\". A de-identified release can publish this instead of the exact dates."@en .
 hds:violenceType a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ; rdfs:range xsd:string ;
     rdfs:comment "Reported category of violence. Each collecting application may use its own categories."@en .
@@ -202,6 +208,9 @@ hds:campName a owl:DatatypeProperty ;
 hds:reportedAgeYears a owl:DatatypeProperty ;
     rdfs:domain hds:VictimDetails ; rdfs:range xsd:integer ;
     rdfs:comment "Reported victim age in completed years."@en .
+hds:reportedAgeGroup a owl:DatatypeProperty ;
+    rdfs:domain hds:VictimDetails ; rdfs:range xsd:string ;
+    rdfs:comment "Reported victim age as a band, such as \"18-24\". A de-identified release can publish this instead of hds:reportedAgeYears."@en .
 hds:reportedGender a owl:DatatypeProperty ;
     rdfs:domain hds:VictimDetails ; rdfs:range xsd:string ;
     rdfs:comment "Gender recorded for the victim details."@en .

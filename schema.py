@@ -41,6 +41,13 @@ def parse_value(column, text, field):
                 raise ValueError
         except ValueError:
             raise ValueError(f"{column} must be a calendar date in YYYY-MM-DD format.") from None
+    elif kind == "year-month":
+        # A de-identified date keeps only its month (R3.4), e.g. 2026-03.
+        try:
+            if date.fromisoformat(text + "-01").isoformat() != text + "-01":
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{column} must be a month in YYYY-MM format.") from None
     elif kind == "date-time":
         value = text.upper()
         if not validate_rfc3339(value):
