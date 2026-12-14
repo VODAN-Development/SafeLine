@@ -1,5 +1,5 @@
 """Web entry points: sign in, capture a report, inspect the model or publish a release."""
-from flask import Flask, render_template, request, redirect, url_for, session, jsonify
+from flask import Flask, g, render_template, request, redirect, url_for, session, jsonify
 from datetime import date, datetime, timezone
 from rdflib import URIRef
 from urllib.parse import urlsplit
@@ -13,7 +13,8 @@ from secrets import token_urlsafe, compare_digest
 from threading import Lock
 from hds_mapping import load_profile, project_settings
 from hds_model import ModelError, load_active_model
-from report_csv import ReportCsvError, read_header, read_records, save_report, write_lock
+from report_csv import (ReportCsvError, delete_report, read_header, read_records, save_report, update_report,
+                        write_lock)
 from schema import validate_and_transform
 from deidentify import DeidentificationError
 from encrypted_csv import EncryptedCSV
@@ -193,6 +194,14 @@ def group_fields(profile):
     return sections
 
 
+@app.template_global()
+def stored(name, field):
+    """Value of a stored report for the edit form; older rows mark a missing number as e.g. "None"."""
+    report = g.get("editing_report") or {}
+    value = report.get(name, "")
+    return "" if value == field.get("legacyMissing") else value
+
+
 @app.template_filter("utc_time")
 def utc_time(timestamp):
     """Format a Unix time for the status panel; a local-only model has no remote check time."""
@@ -209,7 +218,8 @@ def form():
     try:
         profile = load_profile()
         return render_template("form.html", sections=group_fields(profile), section_options=profile["sections"],
-                               today=date.today().isoformat(), version=form_version(profile))
+                               today=date.today().isoformat(), version=form_version(profile),
+                               action=url_for("submit", schema=form_version(profile)))
     except (OSError, KeyError, ValueError):
         app.logger.exception("Could not read the field configuration")
         return "Reporting configuration unavailable.", 422
@@ -261,7 +271,7 @@ def submit():
     if errors:
         return jsonify(success=False, message="Validation failed", errors=errors), 400
     try:
-        save_report(report_store(), record, profile["fields"])
+        incident_id = save_report(report_store(), record, profile["fields"])
     except ReportCsvError as exc:
         return jsonify(success=False, message=str(exc)), 409
     except (csv.Error, UnicodeError):
@@ -271,7 +281,91 @@ def submit():
         return jsonify(success=False, message="Could not save the report. Check the file and retry."), 503
 
     # The browser reads this JSON result without navigating away from the form.
-    return jsonify({"success": True, "message": "Report submitted successfully."})
+    return jsonify(success=True, message=f"Report {incident_id} submitted successfully.", incident_id=incident_id)
+
+
+def find_report(incident_id):
+    """Return the stored report with this ID as a dictionary, or None."""
+    text = report_store().read_text()
+    if not text:
+        return None
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    headers = read_header(reader)
+    return next((row for row in read_records(reader, headers) if row["incident_id"] == incident_id), None)
+
+
+@app.get("/reviewer/reports/<incident_id>/edit")
+def edit_report(incident_id):
+    """Show a stored report in the reporting form so the reviewer can correct it."""
+    if session.get("role") != "reviewer":
+        return redirect(url_for("login"))
+    try:
+        profile = load_profile()
+        report = find_report(incident_id)
+    except (RuntimeError, ReportCsvError, csv.Error):
+        app.logger.exception("Could not read the reports")
+        return "Cannot read the stored reports.", 500
+    except (OSError, KeyError, ValueError):
+        app.logger.exception("Could not read the field configuration")
+        return "Reporting configuration unavailable.", 422
+    if report is None:
+        return "Report not found.", 404
+    g.editing_report = report
+    return render_template("form.html", sections=group_fields(profile), section_options=profile["sections"],
+                           today=date.today().isoformat(), version=form_version(profile), report=report,
+                           action=url_for("save_edited_report", incident_id=incident_id, schema=form_version(profile)))
+
+
+@app.post("/reviewer/reports/<incident_id>/edit")
+def save_edited_report(incident_id):
+    """Validate the corrected form and replace the report's values. The ID and server-set fields stay."""
+    if session.get("role") != "reviewer":
+        return jsonify(success=False, message="Unauthorized"), 403
+    try:
+        profile = load_profile()
+    except Exception:
+        app.logger.exception("Could not read the field configuration")
+        return jsonify(success=False, message="Reporting configuration unavailable."), 422
+    version = request.args.get("schema")
+    if version is not None and version != form_version(profile):
+        return jsonify(success=False, message="The field configuration has changed. Reload the form before saving."), 409
+
+    fields = profile["fields"]
+    record, errors = validate_and_transform(request.form, fields)
+    if errors:
+        return jsonify(success=False, message="Validation failed", errors=errors), 400
+   
+    changes = {name: record.get(name, "") for name, field in fields.items() if field.get("visible", True)}
+    try:
+        update_report(report_store(), incident_id, changes, fields)
+    except ReportCsvError as exc:
+        status = 404 if str(exc) == "Report not found." else 409
+        return jsonify(success=False, message=str(exc)), status
+    except (csv.Error, UnicodeError):
+        return jsonify(success=False, message="The existing CSV has invalid quoting, field size or encoding."), 409
+    except (OSError, RuntimeError):
+        app.logger.exception("Could not update report CSV")
+        return jsonify(success=False, message="Could not save the changes. Check the file and retry."), 503
+    return jsonify(success=True, message=f"Report {incident_id} updated. AllegroGraph changes at the next upload.")
+
+
+@app.post("/reviewer/reports/<incident_id>/delete")
+def remove_report(incident_id):
+    """Delete one report from the encrypted store."""
+    if session.get("role") != "reviewer":
+        return jsonify(success=False, message="Unauthorized"), 403
+    try:
+        delete_report(report_store(), incident_id, load_profile()["fields"])
+    except ReportCsvError as exc:
+        status = 404 if str(exc) == "Report not found." else 409
+        return jsonify(success=False, message=str(exc)), status
+    except (csv.Error, UnicodeError):
+        return jsonify(success=False, message="The existing CSV has invalid quoting, field size or encoding."), 409
+    except (OSError, RuntimeError, KeyError, ValueError):
+        app.logger.exception("Could not delete from report CSV")
+        return jsonify(success=False, message="Could not delete the report. Check the file and retry."), 503
+    app.logger.info("Report %s deleted by the reviewer", incident_id)
+    return jsonify(success=True, message=f"Report {incident_id} deleted. AllegroGraph changes at the next upload.")
 
 @app.route("/logout")
 def logout():

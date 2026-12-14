@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% set page_title = "SafeLine – FieldLab 2" %}
-{% set report_role = "Reporter" %}
+{# With a stored report, the same form edits it (reviewer); without one it captures a new report. #}
+{% set report_role = "Reviewer" if report else "Reporter" %}
 
 {% block styles %}
 body { background: #eef2f7; font-family: "Inter", sans-serif; }
@@ -19,9 +20,19 @@ body.dark .navbar { background: #111; }
 {% block content %}
 <div class="container pb-5">
     <div class="card p-4 mx-auto" style="max-width: 900px;">
+        {% if report %}
+        <div class="d-flex justify-content-between align-items-center mb-4">
+            <h4 class="mb-0">Edit report {{ report.incident_id }}</h4>
+            <a href="{{ url_for('reviewer') }}" class="btn btn-outline-secondary btn-sm">Back to reports</a>
+        </div>
+        <p class="text-muted small">The incident ID and the date recorded cannot be changed. AllegroGraph shows the changes after the next upload.</p>
+        {% else %}
         <h4 class="mb-4">Submit New Incident Report</h4>
-        
-        <form id="reportForm" method="post" action="{{ url_for('submit', schema=version) }}">
+        <p class="text-muted small">The incident ID is generated when you submit, from the organisation ID, the year and a number.</p>
+        {% endif %}
+
+        <form id="reportForm" method="post" action="{{ action }}" data-editing="{{ 'true' if report else 'false' }}"
+              data-return="{{ url_for('reviewer') if report else '' }}">
             {# Flask groups the configured fields. A native details element starts collapsed unless it has an open attribute. #}
             {% for section, fields in sections.items() %}
             {% set options = section_options.get(section, {}) %}
@@ -47,7 +58,9 @@ body.dark .navbar { background: #111; }
                         {% for choice in field.get('enum', [true, false]) %}
                         {# HTML select values are strings. Normalize booleans to the same spelling as CSV. #}
                         {% set value = choice|string|lower if choice is boolean else choice %}
-                        <option value="{{ value }}" {% if 'default' in field and choice == field.default %}selected{% endif %}>{{ value }}</option>
+                        {% if report %}{% set chosen = report.get(name, '')|string|trim == value|string %}
+                        {% else %}{% set chosen = 'default' in field and choice == field.default %}{% endif %}
+                        <option value="{{ value }}" {% if chosen %}selected{% endif %}>{{ value }}</option>
                         {% endfor %}
                     </select>
                     {% else %}
@@ -59,7 +72,7 @@ body.dark .navbar { background: #111; }
                         {% if mandatory %} required{% endif %}
                     {% endset %}
                     {% if field.get('multiline') and field.type == 'string' %}
-                    <textarea class="form-control" rows="2" name="{{ name }}" id="{{ id }}" {{ bounds }}>{{ field.get('default', '') }}</textarea>
+                    <textarea class="form-control" rows="2" name="{{ name }}" id="{{ id }}" {{ bounds }}>{{ stored(name, field) if report else field.get('default', '') }}</textarea>
                     {% else %}
                     {# Match input widgets to configured types; step=any also allows fractional coordinates. #}
                     <input class="form-control" name="{{ name }}" id="{{ id }}" {{ bounds }}
@@ -69,7 +82,7 @@ body.dark .navbar { background: #111; }
                         {% if field.type == 'date-time' %}placeholder="2026-01-31T14:30:00Z"
                         {% elif field.get('generate') == 'incident-id' %}placeholder="Leave blank to auto-generate"
                         {% elif field.get('generate') == 'today' %}title="Defaults to today"{% endif %}
-                        value="{{ today if field.get('generate') == 'today' else field.get('default', '') }}">
+                        value="{{ stored(name, field) if report else (today if field.get('generate') == 'today' else field.get('default', '')) }}">
                     {% endif %}
                     {% endif %}
                 </div>
@@ -79,7 +92,7 @@ body.dark .navbar { background: #111; }
             {% endfor %}
 
             <button type="submit" id="submitBtn" class="btn btn-primary w-100 py-2 mt-2">
-                Submit Report Data
+                {{ 'Save changes' if report else 'Submit Report Data' }}
             </button>
         </form>
     </div>
@@ -100,6 +113,8 @@ async function submitReport(event) {
         const result = await response.json();
         if (result.success) {
             alert('Success: ' + result.message);
+            // After an edit, go back to the list; after a new report, clear the form for the next one.
+            if (form.dataset.editing === 'true') { window.location = form.dataset.return; return; }
             form.reset();
         } else {
             let message = result.message;
@@ -112,7 +127,7 @@ async function submitReport(event) {
         alert('Request failed: ' + error);
     } finally {
         button.disabled = false;
-        button.textContent = 'Submit Report Data';
+        button.textContent = form.dataset.editing === 'true' ? 'Save changes' : 'Submit Report Data';
     }
 }
 document.getElementById('reportForm').addEventListener('submit', submitReport);

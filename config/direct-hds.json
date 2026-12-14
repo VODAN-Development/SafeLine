@@ -42,14 +42,17 @@
       "section": "Report",
       "generate": "incident-id",
       "required": true,
-      "minLength": 1
+      "minLength": 1,
+      "visible": false,
+      "description": "Generated when the report is saved: organisation, year and a running number, e.g. KCEI-2026-0007. Cannot be entered or changed."
     },
     "org_id": {
       "title": "Organisation ID",
       "type": "string",
       "entity": "Incident",
       "term": "hds:reportingOrganisationId",
-      "section": "Report"
+      "section": "Report",
+      "description": "Short code of the reporting organisation, e.g. KCEI. Also used as the first part of the incident ID."
     },
     "input_by": {
       "title": "Input by",

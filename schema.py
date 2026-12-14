@@ -3,7 +3,6 @@ from datetime import date
 import math
 from decimal import Decimal, InvalidOperation
 import sys
-from uuid import uuid4
 
 from rfc3339_validator import validate_rfc3339
 
@@ -93,8 +92,9 @@ def validate_and_transform(form, fields):
         text = form.get(name, "").strip()
         if not text:
             if field.get("generate") == "incident-id":
-                # A random identifier contains no personal information from the report.
-                text = f"INC-{uuid4().hex[:8].upper()}"
+                # Assigned when the report is saved (report_csv.save_report): the next number
+                # for its organisation, e.g. KCEI-2026-0007. Nothing to read from the form.
+                continue
             elif field.get("generate") == "today":
                 text = date.today().isoformat()
             elif "default" in field:

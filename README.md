@@ -156,7 +156,7 @@ Remove any obsolete `HDS_SHARED_SHAPES` override. The shared shapes are loaded a
 
 ## RDF data and identification
 
-Each incident ID supplies the incident's RDF identifier. SafeLine stores one registration per incident ID. Preserve identifiers and RDF bindings when republishing records.
+Each incident ID supplies the incident's RDF identifier. SafeLine stores one registration per incident ID. Preserve identifiers and RDF bindings when republishing records. SafeLine generates the ID when a report is saved: the organisation ID, the year and a running number per organisation, for example `KCEI-2026-0007` (`SL` when no organisation is given). Numbers are never reused, also after a deletion. Reviewers can correct or delete a report on the reviewer page; its ID never changes. AllegroGraph shows edits and deletions after the next upload, because each upload replaces the whole release graph.
 
 ### Registration
 

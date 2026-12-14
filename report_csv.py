@@ -1,7 +1,12 @@
-"""Read report columns by name and save a complete CSV before replacing the old one."""
+"""Read report columns by name; add, edit or delete reports by rewriting the complete encrypted CSV."""
 import csv
 import io
+import re
 from contextlib import contextmanager
+from datetime import date
+
+# Prefix of generated incident IDs when a report has no organisation.
+DEFAULT_ID_PREFIX = "SL"
 
 
 class ReportCsvError(ValueError):
@@ -51,32 +56,88 @@ def write_lock(path):
         lock.unlink()
 
 
-def save_report(store, record, properties):
-    """Write record under the configured column names in properties to the encrypted store.
+def _csv_cell(value):
+    """CSV is text. Use the same lowercase boolean spelling understood by the form and RDF converter."""
+    if isinstance(value, bool):
+        return str(value).lower()
+    return value
 
-    The CSV is decrypted, rebuilt and re-encrypted in memory; plaintext never touches the disk.
-    The store is replaced only after every old row has been preserved.
+
+def _rewrite(store, properties, change):
+    """Decrypt the CSV, let change() edit the list of rows, then re-encrypt the complete file.
+
+    Runs under the writer lock. The CSV is rebuilt in memory under today's header
+    (absent historical columns become blanks); plaintext never touches the disk.
+    If any old row is malformed, or change() raises, the stored file is untouched.
     """
     with write_lock(store.path):
-        output = io.StringIO(newline="")
-        writer = csv.DictWriter(output, fieldnames=list(properties))
-        # DictWriter fills absent historical columns with blanks and follows today's
-        # header order, even when the previous CSV used a different order.
-        writer.writeheader()
+        rows = []
         previous_text = store.read_text()
         if previous_text:
             reader = csv.reader(io.StringIO(previous_text, newline=""), strict=True)
             columns = read_header(reader, properties)
-            # Copy one record at a time. If any row is malformed, the stored CSV is still untouched.
-            for previous in read_records(reader, columns):
-                if previous["incident_id"] == record["incident_id"]:
-                    raise ReportCsvError("This incident ID already exists.")
-                writer.writerow(previous)
-        row = record.copy()
-        for column, value in row.items():
-            if isinstance(value, bool):
-                # CSV is text. Use the same lowercase boolean spelling understood by the form and RDF converter.
-                row[column] = str(value).lower()
-        writer.writerow(row)
+            rows = list(read_records(reader, columns))
+        result = change(rows)
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=list(properties))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({column: _csv_cell(value) for column, value in row.items()})
         # Only a complete CSV is encrypted and atomically replaces the stored file.
         store.write_text(output.getvalue())
+        return result
+
+
+def id_prefix(org_id):
+    """Organisation part of a generated incident ID: letters and digits only, upper case, at most 10."""
+    prefix = re.sub(r"[^A-Za-z0-9]", "", org_id or "").upper()[:10]
+    return prefix or DEFAULT_ID_PREFIX
+
+
+def next_incident_id(rows, org_id, year):
+    """Next free ID for this organisation and year, e.g. KCEI-2026-0007.
+
+    The number counts per organisation and year. It is one higher than the highest
+    number already used, so a deleted report never causes its ID to be reused.
+    """
+    stem = f"{id_prefix(org_id)}-{year}-"
+    pattern = re.compile(re.escape(stem) + r"(\d+)$")
+    used = [int(m.group(1)) for row in rows if (m := pattern.match(row.get("incident_id", "")))]
+    return f"{stem}{max(used, default=0) + 1:04d}"
+
+
+def save_report(store, record, properties):
+    """Add record to the encrypted store and return its incident ID.
+
+    Without an incident_id, the next ID for the report's organisation is assigned
+    here, under the writer lock, so two reports saved at once never get the same ID.
+    """
+    def add(rows):
+        if not record.get("incident_id"):
+            record["incident_id"] = next_incident_id(rows, record.get("org_id"), date.today().year)
+        if any(row["incident_id"] == record["incident_id"] for row in rows):
+            raise ReportCsvError("This incident ID already exists.")
+        rows.append(record.copy())
+        return record["incident_id"]
+    return _rewrite(store, properties, add)
+
+
+def update_report(store, incident_id, changes, properties):
+    """Replace the given fields of one stored report. The incident ID itself never changes."""
+    def update(rows):
+        for row in rows:
+            if row["incident_id"] == incident_id:
+                row.update({k: v for k, v in changes.items() if k != "incident_id"})
+                return
+        raise ReportCsvError("Report not found.")
+    _rewrite(store, properties, update)
+
+
+def delete_report(store, incident_id, properties):
+    """Remove one report from the encrypted store."""
+    def delete(rows):
+        remaining = [row for row in rows if row["incident_id"] != incident_id]
+        if len(remaining) == len(rows):
+            raise ReportCsvError("Report not found.")
+        rows[:] = remaining
+    _rewrite(store, properties, delete)

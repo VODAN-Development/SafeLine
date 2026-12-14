@@ -48,6 +48,8 @@ td {
 .table-hover tbody tr:hover {
     background-color: #f1f4f8 !important;
 }
+/* Keep the actions visible while scrolling sideways through many columns. */
+.actions-col { position: sticky; left: 0; background: #fff; z-index: 0; min-width: 150px; white-space: nowrap; }
 {% endblock %}
 
 {% block content %}
@@ -67,6 +69,7 @@ td {
             <table class="table table-hover table-striped mb-0">
                 <thead class="table-light sticky-top" style="z-index: 1;">
                     <tr>
+                        <th class="actions-col">Actions</th>
                         {# The stored CSV supplies the headers, including older column layouts. #}
                         {% for header in headers %}
                             <th>{{ header | replace('_', ' ') | title }}</th>
@@ -77,13 +80,18 @@ td {
                     {# Read each cell by its header so the table follows the stored CSV column order. #}
                     {% for row in rows %}
                         <tr>
+                            <td class="actions-col">
+                                <a class="btn btn-outline-primary btn-sm" href="{{ url_for('edit_report', incident_id=row.incident_id) }}">Edit</a>
+                                <button class="btn btn-outline-danger btn-sm delete-btn" data-id="{{ row.incident_id }}"
+                                        data-url="{{ url_for('remove_report', incident_id=row.incident_id) }}">Delete</button>
+                            </td>
                             {% for header in headers %}
                                 <td>{{ row.get(header, '') }}</td>
                             {% endfor %}
                         </tr>
                     {% else %}
                         <tr>
-                            <td colspan="{{ headers|length }}" class="text-center py-5 text-muted">
+                            <td colspan="{{ headers|length + 1 }}" class="text-center py-5 text-muted">
                                 <div class="fs-5 mb-1">No reports found</div>
                                 <small>Submitted incidents will appear here.</small>
                             </td>
@@ -124,5 +132,23 @@ async function publishRelease() {
     }
 }
 button.addEventListener('click', publishRelease);
+
+/** Delete one report after confirmation, then reload the list. */
+document.querySelectorAll('.delete-btn').forEach(deleteButton => {
+    deleteButton.addEventListener('click', async () => {
+        const id = deleteButton.dataset.id;
+        if (!confirm('Delete report ' + id + '? This cannot be undone.')) return;
+        deleteButton.disabled = true;
+        try {
+            const response = await fetch(deleteButton.dataset.url, {method: 'POST'});
+            const result = await response.json();
+            if (result.success) { location.reload(); } else { alert('Error: ' + result.message); }
+        } catch (error) {
+            alert('Request failed: ' + error);
+        } finally {
+            deleteButton.disabled = false;
+        }
+    });
+});
 </script>
 {% endblock %}
