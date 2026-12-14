@@ -4,13 +4,14 @@ SafeLine records incidents of sexual violence in humanitarian contexts. Reporter
 
 ## Follow one field
 
-Open `config/direct-hds.json` and find `victim_age`. Its title is **Victim age**, its type is `integer`, and its limits are 0 and 130. The reporter sees a number box. Flask accepts a whole number in that range and saves it under the CSV header `victim_age`. At publication the same entry tells the converter to put the value on the **Victim** resource using `safeline:age`. pySHACL then checks the entire RDF release against the shared and local rules. Only the release statements go to the database.
+Open `config/direct-hds.json` and find `victim_age`. Its title is **Victim age**, its type is `integer`, and its limits are 0 and 130. The reporter sees a number box. Flask accepts a whole number in that range and saves it under the CSV header `victim_age` in the encrypted report store. At publication the value is first de-identified to an age band such as `35-49`, and the converter puts it on the **Victim** resource using `safeline:ageGroup`. pySHACL then checks the entire RDF release against the shared and local rules. Only the release statements go to the database.
 
 ```mermaid
 flowchart TD
     F["Field configuration"] --> H["Reporter form and input checks"]
-    H --> C["Reports CSV"]
-    C --> R["Direct CSV to RDF"]
+    H --> C["Encrypted reports CSV"]
+    C --> D["De-identify each report"]
+    D --> R["Direct CSV to RDF"]
     F --> R
     O["Official CDM and shared SHACL · GitHub, cache or fallback"] --> M["Combined vocabulary and validation rules"]
     L["SafeLine extension and local SHACL"] --> M
@@ -18,14 +19,19 @@ flowchart TD
     M --> T
     T --> V["Validate with pySHACL"]
     R --> V
-    V --> A["Replace one named graph in AllegroGraph"]
+    V --> A["Replace one named graph in AllegroGraph over HTTPS"]
 ```
 
 ## Run locally
 
 1. Activate a Python 3.12 virtual environment and run `python -m pip install -r requirements.txt`.
 2. Copy `.env.example` to `.env`. Set a private `SECRET_KEY` and a separate password for each enabled role. An empty `ADMIN_PASSWORD` disables the administrator login.
-3. Run `python app.py` and open <http://127.0.0.1:5000>. Capturing and reviewing reports work with the local configuration, including while GitHub is unavailable.
+3. Generate the two data keys and put them in `.env`. Back up `CSV_ENCRYPTION_KEY`: without it the stored reports cannot be decrypted.
+   ```sh
+   python -c "from cryptography.fernet import Fernet; print('CSV_ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
+   python -c "import secrets; print('DEID_KEY=' + secrets.token_hex(32))"
+   ```
+4. Run `python app.py` and open <https://127.0.0.1:5000>. Without `TLS_CERT_FILE`/`TLS_KEY_FILE` a temporary self-signed certificate is used, so accept the browser warning (on macOS turn off AirPlay Receiver, which also uses port 5000). Capturing and reviewing reports work with the local configuration, including while GitHub is unavailable.
 
 ### Persistent development database
 
@@ -84,27 +90,45 @@ The default archive contains `hds-cdm.ttl` and `hds-cdm-shapes.ttl` from the sam
 | `HDS_MODEL_FALLBACK` | `ontology/hds-cdm.ttl` with `hds-cdm-shapes.ttl` alongside |
 | `HDS_MODEL_REFRESH_SECONDS` | `3600` seconds per process, including after an outage. Zero checks each model request |
 | `HDS_MODEL_CACHE_DIR` | `instance/hds-models`, containing `official.zip` |
-| `SAFELINE_RELEASE_CSV` | `reports.csv` in the working directory |
+| `SAFELINE_RELEASE_CSV` | Empty: the encrypted `reports.csv.enc`. Otherwise a plaintext CSV file |
 
 Remove the obsolete HDS_SHARED_SHAPES override. Local CDMs use the companion filename in their own directory. Restart after editing deployment settings or local Turtle. Project-relative model paths resolve from the project directory. Environment variables override `.env` for the application. The local development launcher reads its credentials from the project `.env`.
 
+## Security
+
+- **HTTPS.** Plain HTTP is redirected (308, which keeps POST bodies), HSTS is set, and session cookies are `Secure`, `HttpOnly` and `SameSite=Lax`. For production, provide a real certificate (`TLS_CERT_FILE`/`TLS_KEY_FILE`) or set `TRUST_PROXY=1` behind a TLS-terminating proxy. Publication refuses an `AG_BASE_URL` that is not `https://`, except `http://` to localhost for the development database. The AllegroGraph certificate is always verified (`UPSTREAM_CA_BUNDLE` adds a CA, e.g. for a self-signed certificate) and redirects are not followed, so credentials are never downgraded to HTTP.
+- **Encryption at rest (R3.3).** Reports are stored in `reports.csv.enc` as one Fernet token (AES-128-CBC + HMAC-SHA256) under `CSV_ENCRYPTION_KEY`. Plaintext exists only in memory. On first use an old plaintext `reports.csv` is encrypted, verified and removed. Export a decrypted copy with `python encrypted_csv.py > export.csv`; that file is plaintext again, so delete it when done.
+- **De-identification (R3.4).** Every release is de-identified before conversion; publication is refused without a valid `DEID_KEY` (at least 32 characters, different from `SECRET_KEY`). The rules per column are in `DEID_RULES` in `deidentify.py`; a column without a rule is never published.
+
+| Published as | Columns |
+| --- | --- |
+| Unchanged | `org_id`, `country`, `state`, `incident_time_range`, `violence_type`, `num_victims`, `victim_gender`, `num_perpetrators`, `pub_type` |
+| Keyed pseudonym `SL-…` (HMAC-SHA256) | `incident_id`; stable, so a corrected report replaces its previous version |
+| Month (`xsd:gYearMonth`) | `incident_date` |
+| Band `<1 month`, `1-6 months`, `>6 months` as `safeline:reportingDelay` | `date_received`, measured from `incident_date` |
+| Age band (`0-11` … `60+`) as `safeline:ageGroup` | `victim_age` |
+| Centre of a 0.5° grid cell (PRIO-GRID) | `latitude`, `longitude` |
+| Not published | `input_by`, `date_recorded`, `town`, `village`, `camp`, `short_desc`, `perp_affiliation`, `pub_date`, `pub_link` |
+
+When you add a field to `config/direct-hds.json`, add its rule to `DEID_RULES` too. `release_profile()` derives the published field definitions from the configuration, and the SafeLine extension and shapes describe the de-identified terms.
+
 ## CSV, privacy and publication
 
-- Capture writes UTF-8 CSV atomically. Historical headers can be reordered, shorter, or prefixed with a byte-order mark. Missing new columns stay blank in old records. Unknown or duplicate columns, malformed rows, busy files and duplicate identifiers block saving. If a stopped process leaves a lock file, stop all workers before clearing it.
-- Renaming or removing a column requires deliberate reconciliation. Preserve stable identifiers and RDF bindings if republishing history. Counts of zero survive conversion. The victim count uses `hds:victimCount`; the incident date remains a calendar date, and source details remain on the linked publication resource.
-- Reviewers see `reports.csv`. The publication action uses the approved CSV selected by `SAFELINE_RELEASE_CSV` if set. De-identify upstream and agree on location precision and release fields before publishing real records. Keep the approved CSV, field configuration, ontology revision, extension and shapes to reproduce a release.
-- Invalid data blocks the database write. Valid data replaces only `AG_RELEASE_GRAPH` in a single SPARQL request. Run `queries/hds-incident-counts.rq` without inference to check incident and victim totals. Run the six queries in `sample_queries.sparql` separately for details.
+- Capture writes the encrypted CSV atomically. Historical headers can be reordered, shorter, or prefixed with a byte-order mark. Missing new columns stay blank in old records. Unknown or duplicate columns, malformed rows, busy files and duplicate identifiers block saving. If a stopped process leaves a lock file, stop all workers before clearing it.
+- Renaming or removing a column requires deliberate reconciliation. Preserve stable identifiers and RDF bindings if republishing history. Counts of zero survive conversion. The victim count uses `hds:victimCount`; the incident date is published as its month, and the source type remains on the linked publication resource.
+- Reviewers see the decrypted reports. Publication de-identifies and publishes them, or a plaintext CSV selected by `SAFELINE_RELEASE_CSV` if set. Keep the approved CSV, `DEID_KEY`, field configuration, ontology revision, extension and shapes to reproduce a release.
+- Invalid data blocks the database write. Valid data replaces only `AG_RELEASE_GRAPH` in a single SPARQL request. Run `queries/hds-incident-counts.rq` without inference to check incident and victim totals. Run the seven queries in `sample_queries.sparql` separately for details.
 
 ## Read and test the code
 
-Follow a submission through `app.py` (role and route), `templates/form.html` (HTML controls), `schema.py` (typed values and limits), and `report_csv.py` (safe save). Follow publication through `hds_model.py` (model selection) and `csv_reports_to_rdf.py` (triples and validation). An RDF triple links a subject to a value via a property. A SHACL shape tests rules about those triples. The reference CSV and expected RDF in `tests/fixtures/` show a complete example.
+Follow a submission through `app.py` (role and route), `templates/form.html` (HTML controls), `schema.py` (typed values and limits), `report_csv.py` (safe save) and `encrypted_csv.py` (encryption at rest). Follow publication through `hds_model.py` (model selection), `deidentify.py` (de-identification) and `csv_reports_to_rdf.py` (triples and validation). An RDF triple links a subject to a value via a property. A SHACL shape tests rules about those triples. The reference CSV and expected RDF in `tests/fixtures/` show a complete example.
 
 ```sh
 python -m unittest discover -s tests -v
 python tests/run_local_allegrograph.py
 ```
 
-The first command runs 12 offline functional tests. Five cover the official model, cache, fallback and CSV-to-RDF release. Seven exercise the Flask routes for sign-in, form capture, model inspection and publication. They use temporary files and the bundled upstream Turtle pair. The publication test runs the outgoing SPARQL in an in-memory RDF dataset and reads back the incident and victim totals.
+The first command runs the offline functional tests. Five cover the official model, cache, fallback and CSV-to-RDF release. Twelve exercise the Flask routes for sign-in, HTTPS, encrypted form capture, model inspection, de-identification and publication. They use temporary files and the bundled upstream Turtle pair. The publication test runs the outgoing SPARQL in an in-memory RDF dataset and reads back the incident and victim totals.
 
 The second command runs the separate live acceptance scenario. It requires Docker and uses a disposable, loopback-only AllegroGraph 9.0.3. It tests publication, repeat publication, a correction, invalid releases, isolation of other graphs and persistence after restart. For the persistent environment, restart the service and confirm its repository and aggregate survive. Use synthetic data for these checks.
 

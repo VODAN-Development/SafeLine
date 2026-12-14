@@ -10,6 +10,9 @@ from uuid import uuid4
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deidentify import pseudonymise
+
 IMAGE = "franzinc/agraph:v9.0.3"
 LIVE_TEST = Path(__file__).with_name("live_allegrograph.py").resolve()
 
@@ -67,7 +70,10 @@ def main():
         print("AllegroGraph:", version.text.strip(), flush=True)
         repo = "safeline-test"
         session.put(base + "/repositories/" + repo, params={"override": "false"}, timeout=30).raise_for_status()
+        # A new de-identification key for this test run, so we know which pseudonym TEST-01 gets
+        deid_key = secrets.token_hex(32)
         test_env = dict(os.environ, AG_BASE_URL=base, AG_REPO=repo, AG_USER=user, AG_PASSWORD=password,
+                        DEID_KEY=deid_key,
                         NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost", PYTHONOPTIMIZE="")
         # Run the Flask acceptance test outside the project directory so a developer's reports.csv is never used.
         with TemporaryDirectory() as work:
@@ -80,12 +86,14 @@ def main():
         wait_for_server(session, base)
         target = "urn:safeline:test:" + run_id.hex
         other = target + ":other"
+        # The release does not contain TEST-01 itself, only its pseudonym
+        incident_id = pseudonymise("TEST-01", deid_key.encode())
         query = f"""
             PREFIX safeline: <urn:safeline:extension:>
             PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
             ASK {{
               GRAPH <{target}> {{
-                <http://fieldlab2.org/data/TEST-01> a hds:Incident ;
+                <http://fieldlab2.org/data/{incident_id}> a hds:Incident ;
                     hds:victimCount 3 ; safeline:violenceType "Sexual Assault" .
               }}
               GRAPH <{other}> {{ <{other}> a <{other}> }}

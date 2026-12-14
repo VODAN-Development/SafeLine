@@ -6,40 +6,37 @@
 @prefix safeline: <urn:safeline:extension:> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 
-data:TEST a hds:Incident ;
-    dcterms:description "test-short_desc" ;
-    safeline:dateReportReceived "2024-02-29"^^xsd:date ;
-    safeline:dateReportRecorded "2024-02-29"^^xsd:date ;
-    schema:location data:location_TEST ;
-    safeline:hasPerpetrator data:perp_TEST ;
-    safeline:hasSource data:publication_TEST ;
-    safeline:hasVictim data:victim_TEST ;
-    safeline:incidentDate "2024-02-29"^^xsd:date ;
+# The de-identified release (R3.4) of direct-release.csv. The incident ID is the
+# pseudonym for "TEST" under the DEID_KEY in tests/test_hds_model.py. Town, village,
+# camp, input_by, short_desc, date_recorded, perp_affiliation, pub_date and pub_link
+# are not published; dates become months or a delay band, the age an age band and
+# the coordinates the centre of their 0.5 degree grid cell.
+
+data:SL-C396A242E713C4DF a hds:Incident ;
+    schema:location data:location_SL-C396A242E713C4DF ;
+    safeline:hasPerpetrator data:perp_SL-C396A242E713C4DF ;
+    safeline:hasSource data:publication_SL-C396A242E713C4DF ;
+    safeline:hasVictim data:victim_SL-C396A242E713C4DF ;
+    safeline:incidentDate "2024-02"^^xsd:gYearMonth ;
+    safeline:reportingDelay "<1 month" ;
     hds:incidentDomain hds:sexualViolence ;
-    safeline:inputBy "test-input_by" ;
     safeline:organisationId "test-org_id" ;
     safeline:temporal "Night" ;
     hds:victimCount 2 ;
     safeline:violenceType "Sexual Assault" .
 
-data:location_TEST a dcterms:Location ;
-    geo:lat "23.0"^^xsd:float ;
-    geo:long "12.0"^^xsd:float ;
-    safeline:camp "test-camp" ;
+data:location_SL-C396A242E713C4DF a dcterms:Location ;
+    geo:lat "23.25"^^xsd:float ;
+    geo:long "12.25"^^xsd:float ;
     safeline:country "test-country" ;
-    safeline:state "test-state" ;
-    safeline:town "test-town" ;
-    safeline:village "test-village" .
+    safeline:state "test-state" .
 
-data:perp_TEST a safeline:Perpetrator ;
-    safeline:affiliation "test-perp_affiliation" ;
+data:perp_SL-C396A242E713C4DF a safeline:Perpetrator ;
     safeline:numberOfPerpetrators 1 .
 
-data:publication_TEST a safeline:Publication ;
-    schema:datePublished "2024-02-29"^^xsd:date ;
-    safeline:publicationType "test-pub_type" ;
-    safeline:url "test-pub_link" .
+data:publication_SL-C396A242E713C4DF a safeline:Publication ;
+    safeline:publicationType "test-pub_type" .
 
-data:victim_TEST a safeline:Victim ;
-    safeline:age 35 ;
+data:victim_SL-C396A242E713C4DF a safeline:Victim ;
+    safeline:ageGroup "35-49" ;
     safeline:gender "Unknown" .

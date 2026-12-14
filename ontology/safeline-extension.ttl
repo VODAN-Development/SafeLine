@@ -50,9 +50,16 @@ safeline:dateReportRecorded a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ;
     rdfs:range xsd:date .
 
+# Published releases are de-identified (R3.4): the incident date keeps only its month.
 safeline:incidentDate a owl:DatatypeProperty ;
+    rdfs:comment "Month of the incident (de-identified, R3.4)."@en ;
     rdfs:domain hds:Incident ;
-    rdfs:range xsd:date .
+    rdfs:range xsd:gYearMonth .
+
+safeline:reportingDelay a owl:DatatypeProperty ;
+    rdfs:comment "Time between incident and report received, as a band: \"<1 month\", \"1-6 months\" or \">6 months\" (de-identified replacement for the exact dates, R3.4)."@en ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
 
 safeline:temporal a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ;
@@ -89,6 +96,12 @@ safeline:camp a owl:DatatypeProperty ;
 safeline:age a owl:DatatypeProperty ;
     rdfs:domain safeline:Victim ;
     rdfs:range xsd:integer .
+
+# Published instead of safeline:age (R3.4).
+safeline:ageGroup a owl:DatatypeProperty ;
+    rdfs:comment "Age band of the victim, e.g. \"18-24\" (de-identified replacement for safeline:age, R3.4)."@en ;
+    rdfs:domain safeline:Victim ;
+    rdfs:range xsd:string .
 
 safeline:gender a owl:DatatypeProperty ;
     rdfs:domain safeline:Victim ;

@@ -15,6 +15,9 @@ from hds_mapping import HDS, ROOT, load_profile
 from hds_model import DEFAULT_MODEL, OFFICIAL_SOURCE, ModelError, load_active_model
 
 FIXTURES = ROOT / "tests/fixtures"
+RELEASE_CSV = (FIXTURES / "direct-release.csv").read_text(encoding="utf-8")
+# Fixed test key: expected-release.ttl contains the pseudonym it produces for incident TEST.
+DEID_KEY = "test-deidentification-key-0123456789abcdef"
 
 
 def github_archive(vocabulary):
@@ -36,7 +39,8 @@ class ModelAndReleaseTest(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HDS_MODEL_SOURCE=OFFICIAL_SOURCE,
             HDS_MODEL_CACHE_DIR=str(self.folder), HDS_MODEL_FALLBACK=str(DEFAULT_MODEL),
-            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="", SAFELINE_DIRECT_MAPPING="", SAFELINE_EXTENSION=""))
+            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="", SAFELINE_DIRECT_MAPPING="", SAFELINE_EXTENSION="",
+            DEID_KEY=DEID_KEY, SECRET_KEY="test-session-key"))
         self.profile = load_profile()
 
     def test_downloaded_model_and_shapes_remain_available_from_cache(self):
@@ -56,7 +60,7 @@ class ModelAndReleaseTest(unittest.TestCase):
         """Without a download or previous cache, the bundled CDM can still validate a release."""
         with patch("hds_model.urlopen", side_effect=TimeoutError):
             model = load_active_model(self.profile)
-            graph = validated_graph(FIXTURES / "direct-release.csv")
+            graph = validated_graph(RELEASE_CSV)
         self.assertIn("Local fallback", model.source)
         self.assertIn((None, HDS.victimCount, None), graph)
 
@@ -69,12 +73,12 @@ class ModelAndReleaseTest(unittest.TestCase):
         changed = vocabulary.replace("hds:victimCount", "hds:otherCount")
         with patch("hds_model.urlopen", return_value=github_archive(changed)):
             with self.assertRaisesRegex(ModelError, "Missing RDF property.*victimCount"):
-                validated_graph(FIXTURES / "direct-release.csv")
+                validated_graph(RELEASE_CSV)
 
     def test_csv_converts_to_the_expected_release_graph(self):
-        """Compare every field in one synthetic report with its reference RDF."""
+        """Compare every published field of one synthetic report with its de-identified reference RDF."""
         os.environ["HDS_MODEL_SOURCE"] = str(DEFAULT_MODEL)
-        release = validated_graph(FIXTURES / "direct-release.csv")
+        release = validated_graph(RELEASE_CSV)
         expected = Graph().parse(FIXTURES / "expected-release.ttl")
         # Equivalent Turtle files can list statements in different orders.
         self.assertTrue(isomorphic(release, expected))
@@ -82,7 +86,5 @@ class ModelAndReleaseTest(unittest.TestCase):
     def test_unknown_csv_column_blocks_release(self):
         """Reject a column that would otherwise be silently dropped during conversion."""
         os.environ["HDS_MODEL_SOURCE"] = str(DEFAULT_MODEL)
-        report = self.folder / "report.csv"
-        report.write_text("incident_id,unapproved_note\nONE,example\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "unapproved CSV column"):
-            validated_graph(report)
+            validated_graph("incident_id,unapproved_note\nONE,example\n")

@@ -27,8 +27,9 @@ shape:incident a sh:NodeShape ;
         sh:maxCount 1
     ] ;
     sh:property [
+        # De-identified (R3.4): only the month is published.
         sh:path safeline:incidentDate ;
-        sh:datatype xsd:date ;
+        sh:datatype xsd:gYearMonth ;
         sh:maxCount 1
     ] .
 
@@ -40,6 +41,13 @@ shape:violenceType sh:targetClass hds:Incident ;
 shape:timeRange sh:targetClass hds:Incident ;
     sh:path safeline:temporal ;
     sh:in ("Morning" "Afternoon" "Evening" "Night" "Unknown") .
+
+# De-identified replacement for the exact report dates (R3.4).
+shape:reportingDelay a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:reportingDelay ;
+    sh:path safeline:reportingDelay ;
+    sh:in ("<1 month" "1-6 months" ">6 months") ;
+    sh:maxCount 1 .
 
 shape:received a sh:PropertyShape ;
     sh:targetSubjectsOf safeline:dateReportReceived ;
@@ -85,6 +93,14 @@ shape:age a sh:PropertyShape ;
     sh:maxInclusive 130 ;
     sh:maxCount 1 ;
     sh:message "Victim age must be a single whole number between 0 and 130 years." .
+
+# Published releases carry an age band instead of the exact age (R3.4).
+shape:ageGroup a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:ageGroup ;
+    sh:path safeline:ageGroup ;
+    sh:in ("0-11" "12-17" "18-24" "25-34" "35-49" "50-59" "60+") ;
+    sh:maxCount 1 ;
+    sh:message "Victim age group must be one of the configured age bands." .
 
 shape:gender sh:targetClass safeline:Victim ;
     sh:path safeline:gender ;
