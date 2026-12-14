@@ -6,66 +6,59 @@
 # COUNT(DISTINCT ...) counts each incident once per category, even if another link repeats.
 # Incidents by violence category
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:violenceType ?category . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:violenceType ?category . } }
 GROUP BY ?release ?category
 
 # A slash follows two links: from the incident to its location, then to that location’s state.
 # Incidents by state
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 PREFIX schema: <http://schema.org/>
 SELECT ?release ?state (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/safeline:state ?state . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/hds:stateName ?state . } }
 GROUP BY ?release ?state
 
 # Incidents by recorded victim gender. The CSV gives one gender per record,
 # so its incident-level victim count cannot be apportioned among individuals.
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasVictim/safeline:gender ?gender . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:victimDetails/hds:reportedGender ?gender . } }
 GROUP BY ?release ?gender
 
 # Incidents by victim age group (an age band, not the exact age)
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?ageGroup (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasVictim/safeline:ageGroup ?ageGroup . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:victimDetails/hds:reportedAgeGroup ?ageGroup . } }
 GROUP BY ?release ?ageGroup
 
 # Incidents by reporting delay (time between incident and report received)
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?delay (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:reportingDelay ?delay . } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:reportingDelay ?delay . } }
 GROUP BY ?release ?delay
 
-# BIND gives the calculated year a variable name for grouping. The incident date is an
+# BIND gives the calculated year a variable name for grouping. The incident month is an
 # xsd:gYearMonth such as "2026-03"; YEAR() only accepts full dates, so take the first 4 characters.
 # Incidents by calendar year
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
-WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:incidentDate ?date . BIND(SUBSTR(STR(?date), 1, 4) AS ?year) } }
+WHERE { GRAPH ?release { ?incident a hds:Incident ; hds:incidentMonth ?date . BIND(SUBSTR(STR(?date), 1, 4) AS ?year) } }
 GROUP BY ?release ?year
 ORDER BY ?release ?year
 
 # OPTIONAL leaves an unrecorded value empty without removing the incident from the results.
 # Incident details including incomplete records
 PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
-PREFIX safeline: <urn:safeline:extension:>
 PREFIX schema: <http://schema.org/>
 SELECT ?release ?incident ?date ?category ?state ?victims ?ageGroup
 WHERE {
   GRAPH ?release {
     ?incident a hds:Incident .
-    OPTIONAL { ?incident safeline:incidentDate ?date }
-    OPTIONAL { ?incident safeline:violenceType ?category }
-    OPTIONAL { ?incident schema:location/safeline:state ?state }
+    OPTIONAL { ?incident hds:incidentMonth ?date }
+    OPTIONAL { ?incident hds:violenceType ?category }
+    OPTIONAL { ?incident schema:location/hds:stateName ?state }
     OPTIONAL { ?incident hds:victimCount ?victims }
-    OPTIONAL { ?incident safeline:hasVictim/safeline:ageGroup ?ageGroup }
+    OPTIONAL { ?incident hds:victimDetails/hds:reportedAgeGroup ?ageGroup }
   }
 }
 LIMIT 100

@@ -23,7 +23,7 @@ class ModelError(ValueError):
 
 @dataclass
 class ActiveModel:
-    """Four Turtle sources for inspection, plus the two combined graphs used at publication."""
+    """Shared vocabulary and shared/local rules used to inspect and validate a release."""
     sources: dict
     graph: Graph
     shapes: Graph
@@ -35,7 +35,7 @@ class ActiveModel:
 
 
 def read_sources(force):
-    """Read the four Turtle sources. Only an unavailable network permits using older files."""
+    """Read the vocabulary and the two sets of rules. Only an unavailable network permits using older files."""
     now = time.time()
     settings = project_settings()
     if settings.get("HDS_SHARED_SHAPES"):
@@ -43,7 +43,7 @@ def read_sources(force):
     interval = int(settings.get("HDS_MODEL_REFRESH_SECONDS") or 3600)
     if interval < 0:
         raise ModelError("Set a nonnegative model refresh interval.")
-    path = settings.get("HDS_MODEL_SOURCE") or OFFICIAL_SOURCE
+    path = settings.get("HDS_MODEL_SOURCE") or DEFAULT_MODEL
     revision = ""
     downloaded = checked = 0
     expires = now + interval
@@ -104,12 +104,10 @@ def read_sources(force):
         cdm = Graph().parse(path, format="turtle")
         shared = Graph().parse(path.with_name("hds-cdm-shapes.ttl"), format="turtle")
         source = f"{source}: {path}"
-    extension = Graph().parse(ROOT / (settings.get("SAFELINE_EXTENSION") or "ontology/safeline-extension.ttl"))
     local = Graph().parse(ROOT / "ontology/safeline-shapes.ttl")
-    sources = {"Shared HDS CDM": cdm, "SafeLine extension": extension,
-               "Shared HDS SHACL": shared, "SafeLine SHACL": local}
-    # RDFLib's + combines statements. The browser retains the four originals to show their provenance.
-    return ActiveModel(sources, cdm + extension, shared + local, source, revision, downloaded, checked, expires)
+    sources = {"Shared HDS CDM": cdm, "Shared HDS SHACL": shared, "SafeLine SHACL": local}
+    # Keep both authors' shapes for inspection. pySHACL evaluates their union before publication.
+    return ActiveModel(sources, cdm, shared + local, source, revision, downloaded, checked, expires)
 
 
 _active = None

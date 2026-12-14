@@ -3,7 +3,8 @@
 @prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
 @prefix schema: <http://schema.org/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
-@prefix safeline: <urn:safeline:extension:> .
+@prefix dc: <http://purl.org/dc/elements/1.1/> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 
 # The de-identified release (R3.4) of direct-release.csv. The incident ID is the
@@ -14,29 +15,29 @@
 
 data:SL-C396A242E713C4DF a hds:Incident ;
     schema:location data:location_SL-C396A242E713C4DF ;
-    safeline:hasPerpetrator data:perp_SL-C396A242E713C4DF ;
-    safeline:hasSource data:publication_SL-C396A242E713C4DF ;
-    safeline:hasVictim data:victim_SL-C396A242E713C4DF ;
-    safeline:incidentDate "2024-02"^^xsd:gYearMonth ;
-    safeline:reportingDelay "<1 month" ;
+    hds:perpetratorDetails data:perp_SL-C396A242E713C4DF ;
+    hds:sourceDocument data:publication_SL-C396A242E713C4DF ;
+    hds:victimDetails data:victim_SL-C396A242E713C4DF ;
+    hds:incidentMonth "2024-02"^^xsd:gYearMonth ;
+    hds:reportingDelay "<1 month" ;
     hds:incidentDomain hds:sexualViolence ;
-    safeline:organisationId "test-org_id" ;
-    safeline:temporal "Night" ;
+    hds:reportingOrganisationId "test-org_id" ;
+    hds:timeOfDay "Night" ;
     hds:victimCount 2 ;
-    safeline:violenceType "Sexual Assault" .
+    hds:violenceType "Sexual Assault" .
 
 data:location_SL-C396A242E713C4DF a dcterms:Location ;
     geo:lat "23.25"^^xsd:float ;
     geo:long "12.25"^^xsd:float ;
-    safeline:country "test-country" ;
-    safeline:state "test-state" .
+    hds:countryName "test-country" ;
+    hds:stateName "test-state" .
 
-data:perp_SL-C396A242E713C4DF a safeline:Perpetrator ;
-    safeline:numberOfPerpetrators 1 .
+data:perp_SL-C396A242E713C4DF a hds:PerpetratorDetails ;
+    hds:perpetratorCount 1 .
 
-data:publication_SL-C396A242E713C4DF a safeline:Publication ;
-    safeline:publicationType "test-pub_type" .
+data:publication_SL-C396A242E713C4DF a foaf:Document ;
+    dc:type "test-pub_type" .
 
-data:victim_SL-C396A242E713C4DF a safeline:Victim ;
-    safeline:ageGroup "35-49" ;
-    safeline:gender "Unknown" .
+data:victim_SL-C396A242E713C4DF a hds:VictimDetails ;
+    hds:reportedAgeGroup "35-49" ;
+    hds:reportedGender "Unknown" .

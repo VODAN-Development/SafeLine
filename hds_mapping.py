@@ -4,18 +4,17 @@ import os
 from pathlib import Path
 
 from dotenv import dotenv_values
-from rdflib import DCTERMS, Namespace, URIRef
+from rdflib import DC, DCTERMS, FOAF, Namespace, URIRef
 
 # Anchor project-relative paths to this file so commands also work from another working directory.
 ROOT = Path(__file__).resolve().parent
 # A Namespace builds identifiers: HDS.Incident is the namespace URL followed by Incident.
 HDS = Namespace("https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#")
-SAFELINE = Namespace("urn:safeline:extension:")
 SCHEMA = Namespace("http://schema.org/")
 GEO = Namespace("http://www.w3.org/2003/01/geo/wgs84_pos#")
 
 # Prefixes abbreviate long RDF identifiers in the JSON file, just as in Turtle.
-PREFIXES = {"hds": HDS, "safeline": SAFELINE, "schema": SCHEMA, "geo": GEO, "dcterms": DCTERMS}
+PREFIXES = {"hds": HDS, "dc": DC, "foaf": FOAF, "schema": SCHEMA, "geo": GEO, "dcterms": DCTERMS}
 
 def project_settings():
     """Read the project .env file, then apply process environment values. Return the resulting settings."""

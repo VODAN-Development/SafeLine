@@ -89,12 +89,11 @@ def main():
         # The release does not contain TEST-01 itself, only its pseudonym
         incident_id = pseudonymise("TEST-01", deid_key.encode())
         query = f"""
-            PREFIX safeline: <urn:safeline:extension:>
             PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
             ASK {{
               GRAPH <{target}> {{
                 <http://fieldlab2.org/data/{incident_id}> a hds:Incident ;
-                    hds:victimCount 3 ; safeline:violenceType "Sexual Assault" .
+                    hds:victimCount 3 ; hds:violenceType "Sexual Assault" .
               }}
               GRAPH <{other}> {{ <{other}> a <{other}> }}
             }}

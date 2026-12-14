@@ -9,12 +9,13 @@ import unittest
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from rdflib import Dataset, Literal, URIRef
+from rdflib import Dataset, FOAF, Literal, RDF, URIRef
 
 import app as web
+from csv_reports_to_rdf import BASE, validated_graph
 from deidentify import pseudonymise
 from encrypted_csv import EncryptedCSV
-from hds_mapping import ROOT, load_profile
+from hds_mapping import HDS, ROOT, load_profile
 from hds_model import DEFAULT_MODEL
 
 PUBLISH = "/convert_and_upload_allegrograph"
@@ -28,7 +29,7 @@ class WebPipelineTest(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.store = EncryptedCSV(self.folder / "reports.csv.enc", Fernet.generate_key())
         self.enterContext(patch.dict(os.environ, HDS_MODEL_SOURCE=str(DEFAULT_MODEL),
-            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="", SAFELINE_EXTENSION="",
+            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="",
             SAFELINE_DIRECT_MAPPING="", SAFELINE_RELEASE_CSV="", AG_RELEASE_GRAPH=str(RELEASE),
             DEID_KEY=DEID_KEY, SECRET_KEY="test-session-key"))
         self.enterContext(patch.multiple(web, _store=self.store, REPORTER_PASS="report",
@@ -146,15 +147,25 @@ class WebPipelineTest(unittest.TestCase):
 
     def test_valid_submission_preserves_an_older_csv_record(self):
         """Save a new report next to an older report with a shorter, differently ordered header."""
-        self.store.write_text("town,incident_id\nLeiden,OLD\n")
+        self.store.write_text("town,incident_id,pub_link\nLeiden,OLD,  \n")
         self.login("reporter", "report")
-        response = self.client.post("/submit", data={"incident_id": "NEW", "incident_date": "2026-01-02"})
+        response = self.client.post("/submit", data={
+            "incident_id": "NEW", "incident_date": "2026-01-02", "pub_type": "Bulletin"
+        })
         self.assertEqual(response.status_code, 200)
         # DictReader matches cells by column name, even after the header has grown.
         old, new = csv.DictReader(io.StringIO(self.store.read_text(), newline=""))
         self.assertEqual((old["incident_id"], old["town"]), ("OLD", "Leiden"))
         self.assertEqual((new["incident_id"], new["incident_date"]), ("NEW", "2026-01-02"))
         self.assertTrue(new["date_recorded"])
+
+        # Only NEW supplies a source. Check both the link and the document itself.
+        # The release only contains pseudonyms, so look up NEW by its pseudonym.
+        graph = validated_graph(self.store.read_text())
+        new_id = pseudonymise("NEW", DEID_KEY.encode())
+        document = URIRef(BASE + "publication_" + new_id)
+        self.assertEqual(list(graph.subjects(RDF.type, FOAF.Document)), [document])
+        self.assertEqual(list(graph.subject_objects(HDS.sourceDocument)), [(URIRef(BASE + new_id), document)])
 
     def test_invalid_submission_leaves_saved_reports_untouched(self):
         """The server rejects an age beyond the configured limit before it writes the CSV."""

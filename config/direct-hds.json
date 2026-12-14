@@ -9,18 +9,18 @@
       "idPrefix": "location_"
     },
     "Victim": {
-      "class": "safeline:Victim",
-      "link": "safeline:hasVictim",
+      "class": "hds:VictimDetails",
+      "link": "hds:victimDetails",
       "idPrefix": "victim_"
     },
     "Perpetrator": {
-      "class": "safeline:Perpetrator",
-      "link": "safeline:hasPerpetrator",
+      "class": "hds:PerpetratorDetails",
+      "link": "hds:perpetratorDetails",
       "idPrefix": "perp_"
     },
     "Publication": {
-      "class": "safeline:Publication",
-      "link": "safeline:hasSource",
+      "class": "foaf:Document",
+      "link": "hds:sourceDocument",
       "idPrefix": "publication_"
     }
   },
@@ -48,14 +48,14 @@
       "title": "Organisation ID",
       "type": "string",
       "entity": "Incident",
-      "term": "safeline:organisationId",
+      "term": "hds:reportingOrganisationId",
       "section": "Report"
     },
     "input_by": {
       "title": "Input by",
       "type": "string",
       "entity": "Incident",
-      "term": "safeline:inputBy",
+      "term": "hds:enteredByText",
       "section": "Report",
       "description": "Person who entered the report."
     },
@@ -63,7 +63,7 @@
       "title": "Date received",
       "type": "date",
       "entity": "Incident",
-      "term": "safeline:dateReportReceived",
+      "term": "hds:dateReportReceived",
       "section": "Report",
       "generate": "today",
       "description": "When the report reached the organisation."
@@ -72,7 +72,7 @@
       "title": "Date recorded",
       "type": "date",
       "entity": "Incident",
-      "term": "safeline:dateReportRecorded",
+      "term": "hds:dateReportRecorded",
       "section": "Report",
       "generate": "today",
       "visible": false,
@@ -82,31 +82,31 @@
       "title": "Country",
       "type": "string",
       "entity": "Location",
-      "term": "safeline:country"
+      "term": "hds:countryName"
     },
     "state": {
       "title": "State",
       "type": "string",
       "entity": "Location",
-      "term": "safeline:state"
+      "term": "hds:stateName"
     },
     "town": {
       "title": "Town",
       "type": "string",
       "entity": "Location",
-      "term": "safeline:town"
+      "term": "hds:townName"
     },
     "village": {
       "title": "Village",
       "type": "string",
       "entity": "Location",
-      "term": "safeline:village"
+      "term": "hds:villageName"
     },
     "camp": {
       "title": "Camp",
       "type": "string",
       "entity": "Location",
-      "term": "safeline:camp"
+      "term": "hds:campName"
     },
     "latitude": {
       "title": "Latitude",
@@ -130,7 +130,7 @@
       "title": "Incident date",
       "type": "date",
       "entity": "Incident",
-      "term": "safeline:incidentDate",
+      "term": "hds:incidentDate",
       "required": true,
       "description": "Calendar date of the incident."
     },
@@ -138,7 +138,7 @@
       "title": "Incident time range",
       "type": "string",
       "entity": "Incident",
-      "term": "safeline:temporal",
+      "term": "hds:timeOfDay",
       "default": "Unknown",
       "omitFromRdf": "Unknown",
       "enum": [
@@ -153,7 +153,7 @@
       "title": "Violence type",
       "type": "string",
       "entity": "Incident",
-      "term": "safeline:violenceType",
+      "term": "hds:violenceType",
       "default": "Other",
       "enum": [
         "Domestic Violence",
@@ -185,7 +185,7 @@
       "title": "Victim age",
       "type": "integer",
       "entity": "Victim",
-      "term": "safeline:age",
+      "term": "hds:reportedAgeYears",
       "legacyMissing": "None",
       "minimum": 0,
       "maximum": 130
@@ -194,7 +194,7 @@
       "title": "Victim gender",
       "type": "string",
       "entity": "Victim",
-      "term": "safeline:gender",
+      "term": "hds:reportedGender",
       "default": "Unknown",
       "enum": [
         "Female",
@@ -207,7 +207,7 @@
       "title": "Number of perpetrators",
       "type": "integer",
       "entity": "Perpetrator",
-      "term": "safeline:numberOfPerpetrators",
+      "term": "hds:perpetratorCount",
       "legacyMissing": "None",
       "minimum": 0
     },
@@ -215,13 +215,13 @@
       "title": "Perpetrator affiliation",
       "type": "string",
       "entity": "Perpetrator",
-      "term": "safeline:affiliation"
+      "term": "hds:reportedAffiliation"
     },
     "pub_type": {
       "title": "Publication type",
       "type": "string",
       "entity": "Publication",
-      "term": "safeline:publicationType"
+      "term": "dc:type"
     },
     "pub_date": {
       "title": "Publication date",
@@ -233,7 +233,7 @@
       "title": "Source link",
       "type": "string",
       "entity": "Publication",
-      "term": "safeline:url",
+      "term": "hds:sourceLocator",
       "description": "Where the source document can be found."
     }
   }

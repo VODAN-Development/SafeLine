@@ -1,4 +1,4 @@
-"""Check the model sources and the release graph using the bundled official vocabulary."""
+"""Check the model sources and the release graph using the bundled shared-CDM proposal."""
 from io import BytesIO
 import os
 from pathlib import Path
@@ -21,7 +21,7 @@ DEID_KEY = "test-deidentification-key-0123456789abcdef"
 
 
 def github_archive(vocabulary):
-    """Put the supplied Turtle text and official shared shapes in a GitHub-style response."""
+    """Put the supplied Turtle text and paired shared shapes in a GitHub-style response."""
     folder = "HDS-Centralized-Common-Data-Model-main/"
     response = BytesIO()
     with ZipFile(response, "w") as archive:
@@ -39,7 +39,7 @@ class ModelAndReleaseTest(unittest.TestCase):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, HDS_MODEL_SOURCE=OFFICIAL_SOURCE,
             HDS_MODEL_CACHE_DIR=str(self.folder), HDS_MODEL_FALLBACK=str(DEFAULT_MODEL),
-            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="", SAFELINE_DIRECT_MAPPING="", SAFELINE_EXTENSION="",
+            HDS_MODEL_REFRESH_SECONDS="0", HDS_SHARED_SHAPES="", SAFELINE_DIRECT_MAPPING="",
             DEID_KEY=DEID_KEY, SECRET_KEY="test-session-key"))
         self.profile = load_profile()
 
@@ -69,10 +69,10 @@ class ModelAndReleaseTest(unittest.TestCase):
         vocabulary = DEFAULT_MODEL.read_text(encoding="utf-8")
         with patch("hds_model.urlopen", return_value=github_archive(vocabulary)):
             load_active_model(self.profile)
-        # Simulate the upstream removal of the property used by the victim count column.
-        changed = vocabulary.replace("hds:victimCount", "hds:otherCount")
+        # Simulate the upstream removal of the proposed property used by the de-identified victim age column.
+        changed = vocabulary.replace("hds:reportedAgeGroup", "hds:otherAgeGroup")
         with patch("hds_model.urlopen", return_value=github_archive(changed)):
-            with self.assertRaisesRegex(ModelError, "Missing RDF property.*victimCount"):
+            with self.assertRaisesRegex(ModelError, "Missing RDF property.*reportedAgeGroup"):
                 validated_graph(RELEASE_CSV)
 
     def test_csv_converts_to_the_expected_release_graph(self):

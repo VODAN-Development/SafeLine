@@ -215,11 +215,11 @@ def deidentify_row(row, key):
 # How a generalised field is described in the release. Keys are DEID_RULES actions;
 # each value overrides the captured field definition for the published value.
 RELEASE_FIELDS = {
-    "month": {"type": "year-month"},
-    "age_band": {"title": "Victim age group", "type": "string", "term": "safeline:ageGroup",
+    "month": {"type": "year-month", "term": "hds:incidentMonth"},
+    "age_band": {"title": "Victim age group", "type": "string", "term": "hds:reportedAgeGroup",
                  "enum": [label for _, _, label in AGE_BANDS]},
     "reporting_delay": {"title": "Reporting delay", "type": "string", "entity": "Incident",
-                        "term": "safeline:reportingDelay", "enum": [label for _, _, label in DELAY_BANDS]},
+                        "term": "hds:reportingDelay", "enum": [label for _, _, label in DELAY_BANDS]},
 }
 # Captured limits and markers that no longer apply once a value is generalised.
 _CAPTURE_ONLY = ("minimum", "maximum", "minLength", "legacyMissing", "default", "generate")

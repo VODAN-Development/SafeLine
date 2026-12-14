@@ -1,3 +1,4 @@
+@prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
 @prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
 @prefix shapes: <https://github.com/VODAN-Development/HDS-Centralized-Common-Data-Model#> .
 @prefix dcat: <http://www.w3.org/ns/dcat#> .
@@ -45,11 +46,16 @@ shapes:IncidentShape a sh:NodeShape ;
         sh:path dcterms:isPartOf ;
         sh:or ( [ sh:class hds:Report ] [ sh:class dcat:Dataset ] )
     ] ;
-    sh:property [ sh:path schema:startDate ; sh:datatype xsd:dateTime ] ;
+    # A known beginning may be recorded to the day or with a time.
+    sh:property [ sh:path schema:startDate ;
+        sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] ) ] ;
     sh:property [ sh:path schema:endDate ; sh:datatype xsd:dateTime ] ;
     sh:property shapes:Description ;
+    sh:property [ sh:path hds:victimDetails ; sh:class hds:VictimDetails ] ;
+    sh:property [ sh:path hds:perpetratorDetails ; sh:class hds:PerpetratorDetails ] ;
+    sh:property [ sh:path hds:sourceDocument ; sh:class foaf:Document ] ;
     sh:property [ sh:path hds:confidentiality ; sh:datatype xsd:string ] ;
-    sh:property [ sh:path hds:victimCount ; sh:datatype xsd:integer ] ;
+    sh:property [ sh:path hds:victimCount ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
     sh:property [ sh:path hds:status ; sh:datatype xsd:string ] .
 
 shapes:AgentShape a sh:NodeShape ;
@@ -208,3 +214,47 @@ hds:IncidentDomainConceptShape a sh:NodeShape ;
         sh:hasValue hds:incidentDomainScheme ;
         sh:message "Each incident domain must belong to hds:incidentDomainScheme."@en
     ] .
+
+# Incident record and provenance
+shapes:IncidentRecordingShape a sh:NodeShape ;
+    sh:targetClass hds:Incident ;
+    sh:property [ sh:path hds:reportingOrganisationId ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:enteredByText ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:dateReportReceived ; sh:datatype xsd:date ] ;
+    sh:property [ sh:path hds:dateReportRecorded ; sh:datatype xsd:date ] ;
+    sh:property [ sh:path hds:incidentDate ; sh:datatype xsd:date ] ;
+    sh:property [ sh:path hds:incidentMonth ; sh:datatype xsd:gYearMonth ] ;
+    sh:property [ sh:path hds:reportingDelay ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:timeOfDay ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:violenceType ; sh:datatype xsd:string ] .
+
+# Place names as reported, without inferring geographic identifiers
+shapes:LocationRecordingShape a sh:NodeShape ;
+    sh:targetClass dcterms:Location ;
+    sh:property [ sh:path geo:lat ; sh:minInclusive -90 ; sh:maxInclusive 90 ] ;
+    sh:property [ sh:path geo:long ; sh:minInclusive -180 ; sh:maxInclusive 180 ] ;
+    sh:property [ sh:path hds:countryName ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:stateName ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:townName ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:villageName ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:campName ; sh:datatype xsd:string ] .
+
+# Attributes of the reported victim details
+shapes:VictimDetailsRecordingShape a sh:NodeShape ;
+    sh:targetClass hds:VictimDetails ;
+    sh:property [ sh:path hds:reportedAgeYears ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path hds:reportedAgeGroup ; sh:datatype xsd:string ] ;
+    sh:property [ sh:path hds:reportedGender ; sh:datatype xsd:string ] .
+
+# Attributes of the reported perpetrator details
+shapes:PerpetratorDetailsRecordingShape a sh:NodeShape ;
+    sh:targetClass hds:PerpetratorDetails ;
+    sh:property [ sh:path hds:perpetratorCount ; sh:datatype xsd:integer ; sh:minInclusive 0 ] ;
+    sh:property [ sh:path hds:reportedAffiliation ; sh:datatype xsd:string ] .
+
+# Source-document references
+shapes:DocumentRecordingShape a sh:NodeShape ;
+    sh:targetObjectsOf hds:sourceDocument ;
+    sh:property [ sh:path schema:datePublished ;
+        sh:or ( [ sh:datatype xsd:date ] [ sh:datatype xsd:dateTime ] ) ] ;
+    sh:property [ sh:path hds:sourceLocator ; sh:datatype xsd:string ] .

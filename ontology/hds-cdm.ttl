@@ -1,4 +1,9 @@
 @prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
+@prefix dc: <http://purl.org/dc/elements/1.1/> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 @prefix dpv: <https://w3id.org/dpv#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -71,6 +76,7 @@ hds:political a skos:Concept ;
     skos:inScheme hds:incidentDomainScheme .
 
 hds:sexualViolence a skos:Concept ;
+    hds:applicableProperty hds:violenceType ;
     skos:prefLabel "Sexual violence"@en ;
     dcterms:description "An incident involving a sexual act or attempted sexual act without freely given consent, including acts committed through force, threats, coercion, or abuse of power."@en ;
     skos:inScheme hds:incidentDomainScheme .
@@ -120,3 +126,104 @@ hds:casualties a owl:DatatypeProperty ;
     rdfs:comment "An incident casualty count. Whether this counts deaths, injuries, or both remains to be agreed. Omit an unknown count rather than representing it as zero."@en .
 hds:weaponsUsed a owl:DatatypeProperty ; 
     rdfs:label "weapons used"@en .
+
+# Data-entry detail nodes describe what a report says about those involved.
+# They do not identify people. An incident can have several detail nodes.
+hds:VictimDetails a owl:Class ;
+    rdfs:label "Reported victim details"@en ;
+    rdfs:comment "Characteristics reported for one or more victims of an incident. A group summary does not identify individuals or establish that every victim has the recorded age or gender. A reported age is not necessarily a group average."@en .
+hds:PerpetratorDetails a owl:Class ;
+    rdfs:label "Reported perpetrator details"@en ;
+    rdfs:comment "Details reported for one or more alleged perpetrators of an incident. The count describes the group covered by these details. A group summary does not identify individuals or establish that every member has the recorded affiliation."@en .
+
+# Referenced external terms. Their original meanings remain authoritative.
+dcterms:Location a rdfs:Class .
+foaf:Document a owl:Class .
+dc:type a rdf:Property .
+schema:startDate a rdf:Property .
+schema:datePublished a rdf:Property .
+geo:lat a rdf:Property .
+geo:long a rdf:Property .
+
+hds:victimDetails a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ; rdfs:range hds:VictimDetails ;
+    rdfs:label "reported victim details"@en .
+hds:perpetratorDetails a owl:ObjectProperty ;
+    rdfs:domain hds:Incident ; rdfs:range hds:PerpetratorDetails ;
+    rdfs:label "reported perpetrator details"@en .
+hds:sourceDocument a owl:ObjectProperty ;
+    rdfs:subPropertyOf schema:subjectOf ;
+    rdfs:domain hds:Incident ; rdfs:range foaf:Document ;
+    rdfs:comment "A document about the incident used as a source for the record."@en .
+
+# These four properties describe the registration of a report about the incident.
+hds:reportingOrganisationId a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Identifier recorded for the organisation reporting the incident. It does not imply that the organisation took part in the incident."@en .
+hds:enteredByText a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Name or identifier recorded for the person who entered the report. This person may differ from the reporter or the author of a source document."@en .
+hds:dateReportReceived a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:date ;
+    rdfs:comment "Calendar day on which the organisation received the incident report."@en .
+hds:dateReportRecorded a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:date ;
+    rdfs:comment "Calendar day on which the incident report was entered in the register."@en .
+
+# These properties describe the incident itself.
+hds:incidentDate a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:date ;
+    rdfs:comment "Calendar day on which the incident is reported to have occurred. This may be a day during an ongoing incident. Use schema:startDate when specifying its beginning."@en .
+hds:timeOfDay a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Reported part of the day in which the incident occurred."@en .
+hds:incidentMonth a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:gYearMonth ;
+    rdfs:comment "Calendar month in which the incident is reported to have occurred. A de-identified release can publish this instead of hds:incidentDate."@en .
+hds:reportingDelay a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Band for the time between the incident and the day the report was received, such as \"<1 month\". A de-identified release can publish this instead of the exact dates."@en .
+hds:violenceType a owl:DatatypeProperty ;
+    rdfs:domain hds:Incident ; rdfs:range xsd:string ;
+    rdfs:comment "Reported category of violence. Each collecting application may use its own categories."@en .
+
+# Place names as reported, without inferring geographic identifiers
+hds:countryName a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ; rdfs:range xsd:string ;
+    rdfs:comment "Reported country name."@en .
+hds:stateName a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ; rdfs:range xsd:string ;
+    rdfs:comment "Reported state or region name."@en .
+hds:townName a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ; rdfs:range xsd:string ;
+    rdfs:comment "Reported town name."@en .
+hds:villageName a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ; rdfs:range xsd:string ;
+    rdfs:comment "Reported village name."@en .
+hds:campName a owl:DatatypeProperty ;
+    rdfs:domain dcterms:Location ; rdfs:range xsd:string ;
+    rdfs:comment "Reported camp name."@en .
+
+# Attributes of the reported victim details
+hds:reportedAgeYears a owl:DatatypeProperty ;
+    rdfs:domain hds:VictimDetails ; rdfs:range xsd:integer ;
+    rdfs:comment "Reported victim age in completed years."@en .
+hds:reportedAgeGroup a owl:DatatypeProperty ;
+    rdfs:domain hds:VictimDetails ; rdfs:range xsd:string ;
+    rdfs:comment "Reported victim age as a band, such as \"18-24\". A de-identified release can publish this instead of hds:reportedAgeYears."@en .
+hds:reportedGender a owl:DatatypeProperty ;
+    rdfs:domain hds:VictimDetails ; rdfs:range xsd:string ;
+    rdfs:comment "Gender recorded for the victim details."@en .
+
+# Attributes of the reported perpetrator details
+hds:perpetratorCount a owl:DatatypeProperty ;
+    rdfs:domain hds:PerpetratorDetails ; rdfs:range xsd:integer ;
+    rdfs:comment "Number of perpetrators represented by these details."@en .
+hds:reportedAffiliation a owl:DatatypeProperty ;
+    rdfs:domain hds:PerpetratorDetails ; rdfs:range xsd:string ;
+    rdfs:comment "Perpetrator affiliation as reported, without requiring an identified organisation."@en .
+
+# Source-document references
+hds:sourceLocator a owl:DatatypeProperty ;
+    rdfs:domain foaf:Document ; rdfs:range xsd:string ;
+    rdfs:comment "Reference supplied to locate the source document, which may be a URL or free text."@en .

@@ -46,7 +46,7 @@ def main(disposable_graph=None):
     # Publishing also needs DEID_KEY (from .env, or set by run_local_allegrograph.py).
     with TemporaryDirectory() as temp, \
          patch.object(web, "_store", EncryptedCSV(Path(temp) / "test.csv.enc", Fernet.generate_key())), \
-         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="ontology/hds-cdm.ttl", SAFELINE_EXTENSION="", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
+         patch.dict(os.environ, AG_RELEASE_GRAPH=target, SAFELINE_RELEASE_CSV="", HDS_MODEL_SOURCE="ontology/hds-cdm.ttl", SAFELINE_DIRECT_MAPPING="", HDS_SHARED_SHAPES=""), \
          patch.dict(web.app.config, SECRET_KEY="synthetic-test"):
         aggregate = (ROOT / "queries/hds-incident-counts.rq").read_text(encoding="utf-8")
         client = web.app.test_client()
