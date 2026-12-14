@@ -1,4 +1,4 @@
-{# Child templates supply page_title, optional report_role and the styles/content blocks.
+{# Child templates supply page_title and the styles/content blocks. The menu follows the user's roles.
    Flask resolves url_for names to routes; Jinja escapes inserted text in HTML. #}
 <!DOCTYPE html>
 <html lang="en">
@@ -14,19 +14,7 @@
     </style>
 </head>
 <body>
-{% if report_role %}
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark{% if report_role == 'Reporter' %} mb-4{% endif %}">
-    <div class="container-fluid{% if report_role == 'Reviewer' %} px-4{% endif %}">
-        <span class="navbar-brand">SafeLine – {{ report_role }}</span>
-        <div class="ms-auto d-flex align-items-center gap-3">
-            {% if report_role == 'Reviewer' %}
-            <span class="badge bg-secondary role-badge">Role: Reviewer</span>
-            {% endif %}
-            <a href="{{ url_for('logout') }}" class="btn btn-outline-light btn-sm">Logout</a>
-        </div>
-    </div>
-</nav>
-{% endif %}
+{% if current_user %}{% include "_nav.html" %}{% endif %}
 {% block content %}{% endblock %}
 </body>
 </html>

@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% set page_title = "SafeLine – No access" %}
+{% block styles %}body { background: #f3f6fb; }{% endblock %}
+{% block content %}
+<div class="container">
+    <div class="alert alert-warning mx-auto" style="max-width:600px;">{{ message }}</div>
+</div>
+{% endblock %}

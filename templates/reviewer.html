@@ -1,6 +1,5 @@
 {% extends "base.html" %}
-{% set page_title = "SafeLine – Reviewer Dashboard" %}
-{% set report_role = "Reviewer" %}
+{% set page_title = "SafeLine – Reports" %}
 
 {% block styles %}
 body {
@@ -48,25 +47,34 @@ td {
 .table-hover tbody tr:hover {
     background-color: #f1f4f8 !important;
 }
+.sticky-col { position: sticky; left: 0; background: #fff; z-index: 0; min-width: 220px; }
 {% endblock %}
 
 {% block content %}
 <div class="container-fluid py-4 px-4">
-    <div class="d-flex justify-content-between align-items-center mb-4">
-        <h4 class="mb-0 fw-bold text-dark">Submitted Incidents</h4>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h4 class="mb-0 fw-bold text-dark">{% if scope == 'own' %}My reports{% else %}Submitted incidents{% endif %}</h4>
+        {% if can('release_data') %}
         <div>
             <button id="convertUploadAllegroGraph" class="btn btn-info btn-sm shadow-sm px-3">
-                Convert & Upload to AllegroGraph
+                Release verified reports to AllegroGraph
             </button>
             <span id="convertStatusReviewer" class="ms-2 fw-bold small"></span>
         </div>
+        {% endif %}
     </div>
+    {% if can('release_data') %}
+        <p class="small text-muted">Only reports with status <strong>Verified</strong> are released, and they are de-identified first.</p>
+    {% elif scope == 'own' %}
+        <p class="small text-muted">Reports you entered or authored, with their review status.</p>
+    {% endif %}
 
     <div class="card p-0 overflow-hidden">
         <div class="table-responsive">
             <table class="table table-hover table-striped mb-0">
                 <thead class="table-light sticky-top" style="z-index: 1;">
                     <tr>
+                        <th class="sticky-col">Review status</th>
                         {# The stored CSV supplies the headers, including older column layouts. #}
                         {% for header in headers %}
                             <th>{{ header | replace('_', ' ') | title }}</th>
@@ -77,13 +85,33 @@ td {
                     {# Read each cell by its header so the table follows the stored CSV column order. #}
                     {% for row in rows %}
                         <tr>
+                            <td class="sticky-col">
+                                {% set st = row._status %}
+                                {% if st == 'verified' %}<span class="badge bg-success">Verified</span>
+                                {% elif st == 'needs_correction' %}<span class="badge bg-warning text-dark">Needs correction</span>
+                                {% elif st == 'rejected' %}<span class="badge bg-danger">Rejected</span>
+                                {% else %}<span class="badge bg-secondary">Not reviewed</span>{% endif %}
+                                {% if row._reviewed_by %}<div class="small text-muted">by {{ row._reviewed_by }}</div>{% endif %}
+                                {% if row._comment %}<div class="small fst-italic">"{{ row._comment }}"</div>{% endif %}
+                                {% if can('review_reports') %}
+                                    {% if row._own %}
+                                        <div class="small text-muted mt-1">Your own record – another reviewer must check it.</div>
+                                    {% else %}
+                                        <div class="btn-group btn-group-sm mt-2">
+                                            <button class="btn btn-outline-success review-btn" data-id="{{ row.incident_id }}" data-status="verified">Verify</button>
+                                            <button class="btn btn-outline-warning review-btn" data-id="{{ row.incident_id }}" data-status="needs_correction">Correction</button>
+                                            <button class="btn btn-outline-danger review-btn" data-id="{{ row.incident_id }}" data-status="rejected">Reject</button>
+                                        </div>
+                                    {% endif %}
+                                {% endif %}
+                            </td>
                             {% for header in headers %}
                                 <td>{{ row.get(header, '') }}</td>
                             {% endfor %}
                         </tr>
                     {% else %}
                         <tr>
-                            <td colspan="{{ headers|length }}" class="text-center py-5 text-muted">
+                            <td colspan="{{ headers|length + 1 }}" class="text-center py-5 text-muted">
                                 <div class="fs-5 mb-1">No reports found</div>
                                 <small>Submitted incidents will appear here.</small>
                             </td>
@@ -96,6 +124,30 @@ td {
 </div>
 
 <script>
+// Reviewer: record a review decision. A correction or rejection needs a comment.
+document.querySelectorAll('.review-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+        const status = btn.dataset.status;
+        let comment = '';
+        if (status !== 'verified') {
+            comment = prompt('What needs to change, or why is it rejected?');
+            if (comment === null) return;
+        }
+        const body = new FormData();
+        body.append('status', status);
+        body.append('comment', comment);
+        try {
+            const response = await fetch('/reports/' + encodeURIComponent(btn.dataset.id) + '/review', {method: 'POST', body});
+            const result = await response.json();
+            if (result.success) { location.reload(); } else { alert(result.message); }
+        } catch (error) {
+            alert('Request failed: ' + error);
+        }
+    });
+});
+</script>
+{% if can('release_data') %}
+<script>
 const button = document.getElementById('convertUploadAllegroGraph');
 const statusMessage = document.getElementById('convertStatusReviewer');
 
@@ -105,7 +157,7 @@ async function publishRelease() {
     statusMessage.textContent = 'Converting and uploading...';
     statusMessage.className = 'ms-2 text-warning';
     try {
-        // POST requests publication. Flask checks the signed-in role and validates the whole CSV.
+        // POST requests publication. Flask checks the data steward role and validates the verified reports.
         const response = await fetch('{{ url_for("convert_and_upload_allegrograph") }}', {method: 'POST'});
         const result = await response.json();
         if (result.success) {
@@ -125,4 +177,5 @@ async function publishRelease() {
 }
 button.addEventListener('click', publishRelease);
 </script>
+{% endif %}
 {% endblock %}

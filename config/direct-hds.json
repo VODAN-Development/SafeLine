@@ -57,7 +57,35 @@
       "entity": "Incident",
       "term": "safeline:inputBy",
       "section": "Report",
-      "description": "Person who entered the report."
+      "description": "Deprecated: free-text name of the person who entered the report. Kept for older reports; new reports use entered_by from the login.",
+      "visible": false
+    },
+    "entered_by": {
+      "title": "Entered by",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:enteredBy",
+      "section": "Report",
+      "visible": false,
+      "description": "Data entry operator: the account that submitted the report. Filled in from the login."
+    },
+    "entered_at": {
+      "title": "Entered at",
+      "type": "date-time",
+      "entity": "Incident",
+      "term": "safeline:enteredAt",
+      "section": "Report",
+      "visible": false,
+      "description": "When the report was submitted (UTC). Filled in by the server."
+    },
+    "authored_by": {
+      "title": "Record author",
+      "type": "string",
+      "entity": "Incident",
+      "term": "safeline:authoredBy",
+      "section": "Report",
+      "visible": false,
+      "description": "Record author: an active colleague of the same organisation, chosen on the form. Defaults to the person entering."
     },
     "date_received": {
       "title": "Date received",

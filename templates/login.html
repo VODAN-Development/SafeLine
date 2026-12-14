@@ -23,17 +23,19 @@ body { background: #f3f6fb; font-family: "Inter", sans-serif; }
     <div class="card p-4 mx-auto" style="max-width: 420px;">
         <h5 class="mb-3 text-center">Login</h5>
         {# Jinja renders the error returned by the sign-in route in the same card. #}
-        {% if error %}<p role="alert" class="alert alert-danger">Invalid login. Please try again.</p>{% endif %}
+        {% if error %}<p role="alert" class="alert alert-danger py-2 small">Invalid username or password, or the account is inactive.</p>{% endif %}
+        {% if no_users %}
+            <div class="alert alert-info py-2 small">
+                No accounts yet. Create the first administrator in a terminal:<br>
+                <code>python manage_users.py add admin --roles admin</code>
+            </div>
+        {% endif %}
         <form method="POST">
-            <label class="form-label fw-bold">Select Role</label>
-            <select name="role" class="form-select mb-3" required>
-                <option value="reporter">Reporter</option>
-                <option value="reviewer">Reviewer</option>
-                {% if admin_enabled %}<option value="admin">Ontology administrator</option>{% endif %}
-            </select>
+            <label class="form-label fw-bold" for="username">Username</label>
+            <input type="text" id="username" name="username" class="form-control mb-3" autocomplete="username" required autofocus>
 
-            <label class="form-label fw-bold">Password</label>
-            <input type="password" name="password" class="form-control mb-3" required>
+            <label class="form-label fw-bold" for="password">Password</label>
+            <input type="password" id="password" name="password" class="form-control mb-3" autocomplete="current-password" required>
 
             <button type="submit" class="btn btn-primary w-100">Login</button>
         </form>

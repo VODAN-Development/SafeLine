@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% set page_title = "SafeLine – Analysis" %}
+{% block styles %}
+body { background: #f3f6fb; font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.card { border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: none; }
+{% endblock %}
+{% block content %}
+<div class="container pb-5">
+    <h4 class="fw-bold mb-1">Verified incidents: {{ total }}</h4>
+    <p class="small text-muted mb-4">
+        De-identified counts of verified reports only. Counts from 1 to {{ threshold - 1 }} are shown as
+        "&lt;{{ threshold }}" so that rare cases cannot be singled out.
+    </p>
+    <div class="row g-4">
+        {% for table in tables %}
+        <div class="col-md-6 col-lg-4">
+            <div class="card p-3 h-100">
+                <h6 class="fw-bold">{{ table.label }}</h6>
+                <table class="table table-sm mb-0">
+                    <tbody>
+                        {% for value, count in table.rows %}
+                            <tr><td>{{ value }}</td><td class="text-end">{{ count }}</td></tr>
+                        {% else %}
+                            <tr><td class="text-muted">No verified reports yet</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

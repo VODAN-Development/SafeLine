@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% set page_title = "SafeLine – Users" %}
+{% block styles %}
+body { background: #f3f6fb; font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+.card { border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); border: none; }
+td { vertical-align: middle; }
+{% endblock %}
+{% block content %}
+<div class="container pb-5">
+    {% if message %}<div class="alert alert-success">{{ message }}</div>{% endif %}
+    {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+
+    <div class="card p-4 mb-4">
+        <h5 class="fw-bold mb-3">Roles</h5>
+        <div class="row g-2 small">
+            {% for key, r in ROLES.items() %}
+                <div class="col-md-4"><strong>{{ r.label }}</strong> – {{ r.description }}</div>
+            {% endfor %}
+        </div>
+        <p class="small text-muted mt-2 mb-0">Reviewer / QA and Data steward cannot be combined in one account.</p>
+    </div>
+
+    <div class="card p-4 mb-4">
+        <h5 class="fw-bold mb-3">Users</h5>
+        <table class="table table-sm">
+            <thead><tr><th>User</th><th>Organisation</th><th>Roles</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+            {% for u in users %}
+                <tr>
+                    <td>{{ u.username }}<div class="small text-muted">{{ u.full_name }}</div></td>
+                    <td>{{ u.org_id }}</td>
+                    <td>
+                        <form method="POST" class="d-flex flex-wrap gap-2 align-items-center">
+                            <input type="hidden" name="action" value="set_roles">
+                            <input type="hidden" name="username" value="{{ u.username }}">
+                            {% for key, r in ROLES.items() %}
+                                <label class="small"><input type="checkbox" name="roles" value="{{ key }}" {% if key in u.roles %}checked{% endif %}> {{ r.label }}</label>
+                            {% endfor %}
+                            <button class="btn btn-sm btn-outline-primary">Save</button>
+                        </form>
+                    </td>
+                    <td>{% if u.active %}<span class="badge bg-success">Active</span>{% else %}<span class="badge bg-secondary">Inactive</span>{% endif %}</td>
+                    <td class="text-nowrap">
+                        {% if u.username != current_user.username %}
+                        <form method="POST" class="d-inline">
+                            <input type="hidden" name="username" value="{{ u.username }}">
+                            <input type="hidden" name="action" value="{{ 'deactivate' if u.active else 'activate' }}">
+                            <button class="btn btn-sm btn-outline-secondary">{{ 'Deactivate' if u.active else 'Activate' }}</button>
+                        </form>
+                        {% endif %}
+                        <form method="POST" class="d-inline-flex gap-1 mt-1">
+                            <input type="hidden" name="username" value="{{ u.username }}">
+                            <input type="hidden" name="action" value="reset_password">
+                            <input type="password" name="password" class="form-control form-control-sm" placeholder="New password" autocomplete="new-password" style="width:140px;">
+                            <button class="btn btn-sm btn-outline-secondary">Set</button>
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="card p-4">
+        <h5 class="fw-bold mb-3">Add user</h5>
+        <form method="POST" class="row g-3">
+            <input type="hidden" name="action" value="add">
+            <div class="col-md-3"><input name="username" class="form-control" placeholder="Username" required></div>
+            <div class="col-md-3"><input name="full_name" class="form-control" placeholder="Full name (optional)"></div>
+            <div class="col-md-2"><input name="org_id" class="form-control" placeholder="Organisation ID"></div>
+            <div class="col-md-4"><input type="password" name="password" class="form-control" placeholder="Password (min. 12 characters)" autocomplete="new-password" required></div>
+            <div class="col-12 d-flex flex-wrap gap-3">
+                {% for key, r in ROLES.items() %}
+                    <label><input type="checkbox" name="roles" value="{{ key }}"> {{ r.label }}</label>
+                {% endfor %}
+            </div>
+            <div class="col-12"><button class="btn btn-primary">Create user</button></div>
+        </form>
+    </div>
+</div>
+{% endblock %}

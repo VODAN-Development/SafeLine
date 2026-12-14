@@ -42,6 +42,24 @@ safeline:inputBy a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ;
     rdfs:range xsd:string .
 
+# Provenance roles (R4.1). Staff accounts recorded by the app. They are dropped
+# from releases for now (deidentify.py); a published version should link a
+# pseudonymous prov:Agent instead of the account name.
+safeline:enteredBy a owl:DatatypeProperty ;
+    rdfs:comment "Data entry operator: the SafeLine account that submitted the report."@en ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
+safeline:enteredAt a owl:DatatypeProperty ;
+    rdfs:comment "When the report was submitted to SafeLine."@en ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:dateTime .
+
+safeline:authoredBy a owl:DatatypeProperty ;
+    rdfs:comment "Record author: the staff member responsible for the content of the report."@en ;
+    rdfs:domain hds:Incident ;
+    rdfs:range xsd:string .
+
 safeline:dateReportReceived a owl:DatatypeProperty ;
     rdfs:domain hds:Incident ;
     rdfs:range xsd:date .

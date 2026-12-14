@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% set page_title = "SafeLine – FieldLab 2" %}
-{% set report_role = "Reporter" %}
 
 {% block styles %}
 body { background: #eef2f7; font-family: "Inter", sans-serif; }
@@ -77,6 +76,23 @@ body.dark .navbar { background: #111; }
             </div>
             {% if options.get('collapsed') %}</details>{% endif %}
             {% endfor %}
+
+            {# Provenance (R4.1): the person entering is taken from the login; the record author
+               is chosen from active colleagues of the same organisation. #}
+            <div class="section-title mt-4">Record author</div>
+            <div class="row g-3 mb-4">
+                <div class="col-md-6">
+                    <label class="form-label" for="field-authored_by">Who is responsible for the content of this report?</label>
+                    <select class="form-select" name="authored_by" id="field-authored_by">
+                        {% for u in authors %}
+                        <option value="{{ u.username }}" {% if u.username == current_user.username %}selected{% endif %}>
+                            {{ u.full_name or u.username }}{% if u.username == current_user.username %} (me){% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <div class="form-text">Entered by: {{ current_user.full_name or current_user.username }} (from your login).</div>
+                </div>
+            </div>
 
             <button type="submit" id="submitBtn" class="btn btn-primary w-100 py-2 mt-2">
                 Submit Report Data

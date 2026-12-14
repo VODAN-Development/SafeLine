@@ -39,6 +39,9 @@ DEID_RULES = {
     "incident_id": "pseudonymise",
     "org_id": "keep",
     "input_by": "drop",              # reporter's name (direct identifier)
+    "entered_by": "drop",            # staff account names (provenance, R4.1); a
+    "entered_at": "drop",            # pseudonymised version can be released later
+    "authored_by": "drop",
     "date_received": "reporting_delay",  # only the delay matters, not the date itself
     "date_recorded": "drop",         # internal admin date, no analytic value
     "country": "keep",

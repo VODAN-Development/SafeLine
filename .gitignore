@@ -17,6 +17,11 @@ reports.csv.lock
 reports.csv.enc
 reports.csv.enc.lock
 .reports.csv.enc.*.tmp
+reviews.csv.enc
+reviews.csv.enc.lock
+.reviews.csv.enc.*.tmp
+users.json
+*.tmp
 *.db
 *.sqlite
 

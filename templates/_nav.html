@@ -1,0 +1,35 @@
+{# Shared navigation. Only shows what the signed-in user's roles allow. #}
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4">
+    <div class="container-fluid px-4">
+        <span class="navbar-brand">SafeLine</span>
+        <div class="navbar-nav me-auto">
+            {% if can('submit_report') %}
+                <a class="nav-link" href="{{ url_for('form') }}">New report</a>
+            {% endif %}
+            {% if can('view_all_reports') %}
+                <a class="nav-link" href="{{ url_for('reports') }}">All reports</a>
+            {% elif can('view_own_reports') %}
+                <a class="nav-link" href="{{ url_for('reports') }}">My reports</a>
+            {% endif %}
+            {% if can('view_aggregates') %}
+                <a class="nav-link" href="{{ url_for('analysis') }}">Analysis</a>
+            {% endif %}
+            {% if can('manage_users') %}
+                <a class="nav-link" href="{{ url_for('admin_users') }}">Users</a>
+            {% endif %}
+            {% if can('inspect_model') %}
+                <a class="nav-link" href="{{ url_for('ontology_browser') }}">Data model</a>
+            {% endif %}
+        </div>
+        <div class="d-flex align-items-center gap-3">
+            <span class="text-light small">
+                {{ current_user.full_name or current_user.username }}
+                {% if current_user.org_id %}· {{ current_user.org_id }}{% endif %}
+            </span>
+            {% for r in current_user.roles %}
+                <span class="badge bg-secondary">{{ ROLES[r].label if r in ROLES else r }}</span>
+            {% endfor %}
+            <a href="{{ url_for('logout') }}" class="btn btn-outline-light btn-sm">Logout</a>
+        </div>
+    </div>
+</nav>

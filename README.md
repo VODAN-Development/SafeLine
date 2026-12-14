@@ -25,7 +25,7 @@ flowchart TD
 ## Run locally
 
 1. Activate a Python 3.12 virtual environment and run `python -m pip install -r requirements.txt`.
-2. Copy `.env.example` to `.env`. Set a private `SECRET_KEY` and a separate password for each enabled role. An empty `ADMIN_PASSWORD` disables the administrator login.
+2. Copy `.env.example` to `.env` and set a private `SECRET_KEY`. Users sign in with personal accounts: create the first administrator with `python manage_users.py add admin --roles admin` and add the other users on the **Users** page (see [ROLES.md](ROLES.md)).
 3. Generate the two data keys and put them in `.env`. Back up `CSV_ENCRYPTION_KEY`: without it the stored reports cannot be decrypted.
    ```sh
    python -c "from cryptography.fernet import Fernet; print('CSV_ENCRYPTION_KEY=' + Fernet.generate_key().decode())"
