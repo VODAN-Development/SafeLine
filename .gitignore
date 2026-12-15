@@ -4,15 +4,22 @@ docs/
 CONTRIBUTING.md
 requirements.txt
 output.ttl
+.venv
+.vscode/
 
 # Environment variables
 .env
 
 # Data files (sensitive)
 reports.csv
+reports.csv.lock
+.reports.csv.*.tmp
 *.db
 *.sqlite
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Local model cache
+/instance/hds-models/

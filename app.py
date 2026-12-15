@@ -1,221 +1,238 @@
+"""Web entry points: sign in, capture a report, inspect the model or publish a release."""
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify
+from datetime import date, datetime, timezone
+from rdflib import URIRef
+from urllib.parse import urlsplit
+from csv_reports_to_rdf import ReleaseValidationError, validated_graph
 import csv
+import hashlib
+import json
 import os
 import requests
-from requests.auth import HTTPBasicAuth
-from dotenv import load_dotenv
-from schema import SCHEMA, validate_and_transform
+from secrets import token_urlsafe, compare_digest
+from hds_mapping import load_profile, project_settings
+from hds_model import ModelError, load_active_model
+from report_csv import ReportCsvError, read_header, read_records, save_report
+from schema import validate_and_transform
 
-# Load environment variables from .env
-load_dotenv()
+# Flask signs session cookies with SECRET_KEY. Keep passwords out of the cookie.
+# Startup settings give each role its own password and identify the publication server.
+startup = project_settings()
+AG_BASE_URL = startup.get("AG_BASE_URL")
+AG_REPO = startup.get("AG_REPO")
+AG_USER = startup.get("AG_USER")
+AG_PASSWORD = startup.get("AG_PASSWORD")
 
-FUSEKI_BASE = os.getenv("FUSEKI_BASE", "http://localhost:3030")
-FUSEKI_ADMIN_USER = os.getenv("FUSEKI_ADMIN_USER")
-FUSEKI_ADMIN_PASSWORD = os.getenv("FUSEKI_ADMIN_PASSWORD")
+REPORTER_PASS = startup.get("REPORTER_PASSWORD")
+REVIEWER_PASS = startup.get("REVIEWER_PASSWORD")
+ADMIN_PASS = startup.get("ADMIN_PASSWORD")
 
-AG_BASE_URL = os.getenv("AG_BASE_URL")
-AG_REPO = os.getenv("AG_REPO")
-AG_USER = os.getenv("AG_USER")
-AG_PASSWORD = os.getenv("AG_PASSWORD")
-
-REPORTER_PASS = os.getenv("REPORTER_PASSWORD")
-REVIEWER_PASS = os.getenv("REVIEWER_PASSWORD")
-
+# The app connects URLs to the functions decorated below. Jinja looks in templates/ for their pages.
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY")
+app.secret_key = startup.get("SECRET_KEY")
 
 CSV_FILE = "reports.csv"
-CSV_HEADERS = list(SCHEMA.keys())
 
-# Create CSV with schema-driven headers if it does not exist
-if not os.path.exists(CSV_FILE):
-    with open(CSV_FILE, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(CSV_HEADERS)
+def form_version(profile):
+    """Return a fingerprint of the field configuration to detect a form left open across an edit."""
+    # A configuration edit can change the meaning of an existing form field.
+    content = json.dumps(profile, sort_keys=True).encode("utf-8")
+    # Hash stable JSON bytes so the same field definitions give the same identifier on every worker.
+    return hashlib.sha256(content).hexdigest()
+
 
 @app.route("/", methods=["GET", "POST"])
 def login():
+    """Show the role selector on GET. On POST, check the selected password and redirect a signed-in user."""
+    # GET displays the page. POST carries the role and password as named form controls.
     if request.method == "POST":
         role = request.form.get("role")
         password = request.form.get("password")
 
-        if role == "reporter" and password == REPORTER_PASS:
-            session["role"] = role
-            return redirect(url_for("form"))
-        elif role == "reviewer" and password == REVIEWER_PASS:
-            session["role"] = role
-            return redirect(url_for("reviewer"))
-        else:
-            return render_template("login.html", error=True)
+        # Each role maps to a server-side credential and the name of its landing route.
+        roles = {"reporter": (REPORTER_PASS, "form"), "reviewer": (REVIEWER_PASS, "reviewer"),
+                 "admin": (ADMIN_PASS, "ontology_browser")}
+        if role in roles:
+            expected, endpoint = roles[role]
+            if expected and password == expected:
+                # Flask signs the session on the response. The next request can trust this role; the password stays here.
+                session["role"] = role
+                return redirect(url_for(endpoint))
+    return render_template("login.html", error=request.method == "POST", admin_enabled=bool(ADMIN_PASS))
 
-    return render_template("login.html")
+
+@app.post("/ontology/refresh", endpoint="refresh_ontology")
+@app.get("/ontology")
+def ontology_browser():
+    """Show the configured fields and original Turtle sources to a signed-in administrator."""
+    if not ADMIN_PASS or session.get("role") != "admin":
+        return "Administrator access required.", 403
+    # Both routes render the same snapshot. A POST from the refresh button also
+    # requires a token from this signed session before bypassing the timer.
+    refresh = request.method == "POST"
+    token = session.get("refresh_token")
+    if refresh:
+        submitted = request.form.get("token", "")
+        if not token or not compare_digest(submitted.encode(), token.encode()):
+            return "Invalid refresh request.", 403
+    # Create a token on the first page visit; a third-party form cannot read the signed-in page.
+    elif not token:
+        session["refresh_token"] = token_urlsafe(24)
+    try:
+        profile = load_profile()
+        active = load_active_model(profile, force=refresh)
+        # Native HTML disclosures let the administrator inspect the original vocabulary and rules on demand.
+        # RDFLib renders each source separately as Turtle, including its classes, concepts and relations.
+        sources = {}
+        for label, graph in active.sources.items():
+            sources[label] = graph.serialize(format="turtle")
+        page = render_template("ontology.html", active=active, profile=profile, sources=sources,
+                               sections=group_fields(profile))
+    except ModelError as exc:
+        page = render_template("ontology.html", error=str(exc))
+        return page, 422, {"Cache-Control": "no-store"}
+    except Exception:
+        app.logger.exception("Could not load the field configuration or model")
+        page = render_template("ontology.html", error="Cannot read the configured model or fields. Check the server log.")
+        return page, 422, {"Cache-Control": "no-store"}
+    # A shared computer should not keep the administrator's page in its browser cache.
+    return page, 200, {"Cache-Control": "no-store"}
+
+
+def group_fields(profile):
+    """Group configured fields in file order for the reporting form and administrator overview."""
+    sections = {}
+    for name, field in profile["fields"].items():
+        # A presentation section can differ from the RDF entity, for example report dates on the incident.
+        section = field.get("section") or field["entity"]
+        if section not in sections:
+            sections[section] = {}
+        sections[section][name] = field
+    return sections
+
+
+@app.template_filter("utc_time")
+def utc_time(timestamp):
+    """Format a Unix time for the status panel; a local-only model has no remote check time."""
+    if not timestamp:
+        return "Unavailable"
+    return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
 
 @app.route("/form")
 def form():
-    if "role" not in session or session["role"] != "reporter":
+    """Render the configured fields for a signed-in reporter in section order."""
+    if session.get("role") != "reporter":
         return redirect(url_for("login"))
-    return render_template("form.html", role=session["role"])
+    try:
+        profile = load_profile()
+        return render_template("form.html", sections=group_fields(profile), section_options=profile["sections"],
+                               today=date.today().isoformat(), version=form_version(profile))
+    except (OSError, KeyError, ValueError):
+        app.logger.exception("Could not read the field configuration")
+        return "Reporting configuration unavailable.", 422
+
 
 @app.route("/reviewer")
 def reviewer():
-    if "role" not in session or session["role"] != "reviewer":
+    """Show the signed-in reviewer the current CSV header and values, including historical columns."""
+    if session.get("role") != "reviewer":
         return redirect(url_for("login"))
 
     rows = []
-    display_headers = CSV_HEADERS  # Fallback
+    headers = []
+    if os.path.exists(CSV_FILE) and os.path.getsize(CSV_FILE):
+        try:
+            with open(CSV_FILE, newline="", encoding="utf-8-sig") as source:
+                # strict raises on malformed quoting; newline="" in open lets csv handle quoted line breaks.
+                reader = csv.reader(source, strict=True)
+                headers = read_header(reader)
+                rows = list(read_records(reader, headers))
+        except (ReportCsvError, csv.Error, UnicodeError):
+            return "Cannot display this CSV. Check the header, row widths and UTF-8 encoding.", 409
+    return render_template("reviewer.html", headers=headers, rows=rows)
 
-    if os.path.exists(CSV_FILE):
-        # utf-8-sig safely ignores any invisible BOM characters
-        with open(CSV_FILE, "r", encoding="utf-8-sig") as f:
-            reader = csv.reader(f)
-            try:
-                # 1. Grab the physical headers from the file
-                file_headers = next(reader)
-                if file_headers:
-                    display_headers = file_headers
-                
-                # 2. Map data specifically to physical headers
-                for row_data in reader:
-                    # Skip completely blank lines
-                    if any(str(cell).strip() for cell in row_data):
-                        # Pad the row data safely in case the row is shorter than headers
-                        padded_data = row_data + [""] * (len(display_headers) - len(row_data))
-                        row_dict = dict(zip(display_headers, padded_data))
-                        rows.append(row_dict)
-            except StopIteration:
-                pass
-
-    # Pass the physical headers extracted directly from the file
-    return render_template("reviewer.html", role=session["role"], headers=display_headers, rows=rows)
 
 @app.route("/submit", methods=["POST"])
 def submit():
-    if "role" not in session or session["role"] != "reporter":
+    """Validate posted form controls and save one report. Return JSON with a success flag or field errors."""
+    if session.get("role") != "reporter":
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    # Schema-driven validation and transformation
-    validated, errors = validate_and_transform(request.form)
+    try:
+        profile = load_profile()
+    except Exception:
+        app.logger.exception("Could not read the field configuration")
+        return jsonify(success=False, message="Reporting configuration unavailable."), 422
+    # Reject a stale form before interpreting its values with a newer configuration.
+    version = request.args.get("schema")
+    if version is not None and version != form_version(profile):
+        return jsonify(success=False, message="The field configuration has changed. Reload the form before submitting."), 409
 
+    # request.form can contain several values for one name. The validator checks that before saving.
+    record, errors = validate_and_transform(request.form, profile["fields"])
     if errors:
-        return jsonify({"success": False, "message": "Validation failed", "errors": errors}), 400
+        return jsonify(success=False, message="Validation failed", errors=errors), 400
+    try:
+        save_report(CSV_FILE, record, profile["fields"])
+    except ReportCsvError as exc:
+        return jsonify(success=False, message=str(exc)), 409
+    except (csv.Error, UnicodeError):
+        return jsonify(success=False, message="The existing CSV has invalid quoting, field size or encoding."), 409
+    except OSError:
+        app.logger.exception("Could not save report CSV")
+        return jsonify(success=False, message="Could not save the report. Check the file and retry."), 503
 
-    # Guarantee column order mapped by SCHEMA keys
-    row = [validated.get(field, "") for field in CSV_HEADERS]
-
-    # Check if the file is missing or completely empty
-    file_has_content = os.path.exists(CSV_FILE) and os.path.getsize(CSV_FILE) > 0
-
-    with open(CSV_FILE, "a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        # If the file was deleted or is empty, write the headers first
-        if not file_has_content:
-            writer.writerow(CSV_HEADERS)
-        writer.writerow(row)
-
+    # The browser reads this JSON result without navigating away from the form.
     return jsonify({"success": True, "message": "Report submitted successfully."})
 
 @app.route("/logout")
 def logout():
+    """Clear the signed session, including its role and refresh token, and return to sign-in."""
     session.clear()
     return redirect(url_for("login"))
 
-def ensure_fuseki_dataset(dataset_name):
-    url = f"{FUSEKI_BASE}/$/datasets"
-    auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
-    resp = requests.get(url, auth=auth, timeout=10)
-    if resp.status_code == 200:
-        datasets = resp.json().get("datasets", [])
-        for ds in datasets:
-            if ds.get("ds.name") == f"/{dataset_name}":
-                return True
-    
-    create_url = f"{FUSEKI_BASE}/$/datasets"
-    data = {"dbName": dataset_name, "dbType": "tdb2"}
-    requests.post(create_url, data=data, auth=auth, timeout=10)
-    return True
-
-@app.route("/convert_and_upload", methods=["POST"])
-def convert_and_upload():
-    if "role" not in session:
-        return jsonify({"success": False, "message": "Unauthorized"}), 403
-
-    ttl_path = "output.ttl"
-    try:
-        from csv_reports_to_rdf import convert
-        convert(CSV_FILE, ttl_path)
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Conversion failed: {e}"}), 500
-
-    try:
-        ensure_fuseki_dataset("sord")
-    except requests.exceptions.RequestException as e:
-        return jsonify({"success": False, "message": f"Could not ensure Fuseki dataset: {e}"}), 502
-
-    data_url = f"{FUSEKI_BASE}/sord/data"
-    try:
-        with open(ttl_path, "r", encoding="utf-8") as f:
-            ttl_data = f.read()
-
-        headers = {"Content-Type": "text/turtle"}
-        auth = HTTPBasicAuth(FUSEKI_ADMIN_USER, FUSEKI_ADMIN_PASSWORD)
-        resp = requests.put(data_url, data=ttl_data, headers=headers, auth=auth, timeout=20)
-
-        if resp.status_code not in (200, 201, 204):
-            return jsonify({
-                "success": False,
-                "message": f"Fuseki upload failed (HTTP {resp.status_code}): {resp.text[:200]}"
-            }), 502
-
-    except requests.exceptions.RequestException as e:
-        return jsonify({
-            "success": False,
-            "message": f"Could not reach Fuseki at {data_url}: {e}"
-        }), 502
-
-    return jsonify({"success": True, "message": "Data converted and uploaded to Fuseki successfully."})
-
 @app.route("/convert_and_upload_allegrograph", methods=["POST"])
 def convert_and_upload_allegrograph():
-    if "role" not in session:
+    """Validate the selected release CSV and replace the configured named graph. Return a JSON status to the reviewer."""
+    if session.get("role") != "reviewer":
         return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-    ttl_path = "output.ttl"
+    settings = project_settings()
+    graph_name = settings.get("AG_RELEASE_GRAPH")
+    if not all([AG_BASE_URL, AG_REPO, AG_USER, AG_PASSWORD, graph_name]):
+        return jsonify(success=False, message="Configure AllegroGraph and AG_RELEASE_GRAPH."), 500
     try:
-        from csv_reports_to_rdf import convert
-        convert(CSV_FILE, ttl_path)
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Conversion failed: {e}"}), 500
-
-    if not all([AG_BASE_URL, AG_REPO, AG_USER, AG_PASSWORD]):
-        return jsonify({"success": False, "message": "AllegroGraph credentials not fully configured in environment."}), 500
-
-    # Clean up the base URL in case '/webview' was accidentally included in the .env
-    base_url = AG_BASE_URL.replace("/webview", "").rstrip("/")
-    data_url = f"{base_url}/repositories/{AG_REPO}/statements"
+        if not urlsplit(graph_name).scheme:
+            raise ValueError("Expected an absolute graph IRI")
+        # n3() quotes the absolute identifier as a SPARQL graph name, e.g. <urn:demo>.
+        target = URIRef(graph_name).n3()
+    except Exception:
+        return jsonify(success=False, message="Invalid release graph IRI."), 500
 
     try:
-        with open(ttl_path, "r", encoding="utf-8") as f:
-            ttl_data = f.read()
+        graph = validated_graph(settings.get("SAFELINE_RELEASE_CSV") or CSV_FILE, for_allegrograph=True)
+    except (ReleaseValidationError, ModelError) as exc:
+        return jsonify(success=False, message=str(exc)), 422
+    except Exception:
+        return jsonify(success=False, message="Model loading, conversion or validation failed."), 422
 
-        headers = {"Content-Type": "text/turtle"}
-        auth = HTTPBasicAuth(AG_USER, AG_PASSWORD)
-        
-        # Allegrograph uses POST to /statements for inserting new data
-        resp = requests.post(data_url, data=ttl_data, headers=headers, auth=auth, timeout=20)
-
-        if resp.status_code not in (200, 201, 204):
-            return jsonify({
-                "success": False,
-                "message": f"AllegroGraph upload failed (HTTP {resp.status_code}): {resp.text[:200]}"
-            }), 502
-
-    except requests.exceptions.RequestException as e:
-        return jsonify({
-            "success": False,
-            "message": f"Could not reach AllegroGraph at {data_url}: {e}"
-        }), 502
-
-    return jsonify({"success": True, "message": "Data converted and uploaded to AllegroGraph successfully."})
+    # The API belongs to /repositories; /webview is the AllegroGraph administration page.
+    base_url = AG_BASE_URL.rstrip("/").removesuffix("/webview")
+    url = f"{base_url}/repositories/{AG_REPO}"
+    # N-Triples writes each subject, property and value on one line. Send the two
+    # SPARQL operations in a single update to replace only this named release.
+    triples = graph.serialize(format="nt")
+    update = f"CLEAR SILENT GRAPH {target}; INSERT DATA {{ GRAPH {target} {{ {triples} }} }}"
+    try:
+        # Send the query and credentials to the configured repository; bound the time the reviewer waits.
+        response = requests.post(url, data={"query": update, "infer": "false"},
+                                 auth=(AG_USER, AG_PASSWORD), timeout=20)
+        # Turn an HTTP error response into the same error path as a connection failure.
+        response.raise_for_status()
+    except requests.exceptions.RequestException:
+        return jsonify(success=False, message="AllegroGraph release request failed."), 502
+    return jsonify(success=True, message="Validated release uploaded to AllegroGraph.")
 
 if __name__ == "__main__":
     app.run(debug=False)

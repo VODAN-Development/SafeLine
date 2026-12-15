@@ -1,99 +1,102 @@
-import uuid
-from datetime import datetime
+"""Read one form or CSV value using the type and limits in direct-hds.json."""
+from datetime import date
+import math
+from decimal import Decimal, InvalidOperation
+import sys
+from uuid import uuid4
 
-def generate_incident_id():
-    return f"INC-{str(uuid.uuid4())[:8].upper()}"
+from rfc3339_validator import validate_rfc3339
 
-def get_current_date():
-    return datetime.now().strftime("%Y-%m-%d")
 
-# Centralized Data Schema matching the new structure
-SCHEMA = {
-    "incident_id": {"type": str, "required": True, "default": generate_incident_id},
-    "org_id": {"type": str, "required": False, "default": ""},
-    "input_by": {"type": str, "required": False, "default": ""},
-    "date_received": {"type": str, "required": False, "default": get_current_date},
-    "date_recorded": {"type": str, "required": False, "default": get_current_date},
-    
-    # Location
-    "country": {"type": str, "required": False, "default": ""},
-    "state": {"type": str, "required": False, "default": ""},
-    "town": {"type": str, "required": False, "default": ""},
-    "village": {"type": str, "required": False, "default": ""},
-    "camp": {"type": str, "required": False, "default": ""},
-    "latitude": {"type": float, "required": False, "default": None},
-    "longitude": {"type": float, "required": False, "default": None},
-    
-    # Incident Details
-    "incident_date": {"type": str, "required": True, "default": ""},
-    "incident_time_range": {
-        "type": str, "required": False, "default": "Unknown",
-        "choices": ["Morning", "Afternoon", "Evening", "Night", "Unknown"]
-    },
-    "violence_type": {
-        "type": str, "required": True, "default": "Other",
-        "choices": ["Rape", "Sexual Assault", "Physical Harassment", "Verbal Harassment", "Domestic Violence", "Other"]
-    },
-    "short_desc": {"type": str, "required": False, "default": ""},
-    
-    # Victim Details
-    "num_victims": {"type": int, "required": False, "default": 1},
-    "victim_age": {"type": int, "required": False, "default": None},
-    "victim_gender": {
-        "type": str, "required": False, "default": "Unknown",
-        "choices": ["Female", "Male", "Non-binary", "Unknown"]
-    },
-    
-    # Perpetrator Details
-    "num_perpetrators": {"type": int, "required": False, "default": None},
-    "perp_affiliation": {"type": str, "required": False, "default": ""},
-    
-    # Source / Publication Details
-    "pub_type": {"type": str, "required": False, "default": ""},
-    "pub_date": {"type": str, "required": False, "default": ""},
-    "pub_link": {"type": str, "required": False, "default": ""}
-}
-
-def validate_and_transform(form_data):
-    """
-    Validates the incoming form dictionary against the SCHEMA.
-    Returns: (validated_dict, list_of_errors)
-    """
-    validated = {}
-    errors = []
-
-    for field, rules in SCHEMA.items():
-        raw_value = form_data.get(field, "").strip()
-
-        # Handle empty/missing values
-        if not raw_value:
-            if rules.get("required"):
-                if "default" in rules:
-                    val = rules["default"]() if callable(rules["default"]) else rules["default"]
-                    if val:
-                        validated[field] = val
-                        continue
-                errors.append(f"{field} is required.")
-                continue
-            else:
-                val = rules.get("default")
-                validated[field] = val() if callable(val) else val
-                continue
-
-        # Type casting based on schema
+def parse_value(column, text, field):
+    """Return a typed value or a field-specific error. Error messages never echo report contents."""
+    kind = field["type"]
+    value = text
+    if kind == "integer":
         try:
-            if rules["type"] == int:
-                validated[field] = int(raw_value)
-            elif rules["type"] == float:
-                validated[field] = float(raw_value)
-            else:
-                validated[field] = str(raw_value)
+            # Decimal preserves all digits in historical counts such as 2.0 and 1.2e2.
+            number = Decimal(text)
+            if not number.is_finite() or number != number.to_integral_value():
+                raise ValueError
+            # A tiny input such as 1e99999999 must not expand into a huge integer in memory.
+            # adjusted() counts digits before the decimal point, minus one.
+            limit = sys.get_int_max_str_digits() or sys.int_info.default_max_str_digits
+            if number.adjusted() >= limit and number:
+                raise ValueError
+            value = int(number)
+        except (InvalidOperation, ValueError):
+            raise ValueError(f"{column} must be a whole number within the supported size.") from None
+    elif kind == "number":
+        try:
+            value = float(text)
+            # Python accepts infinity and NaN; these are not measurements.
+            if not math.isfinite(value):
+                raise ValueError
         except ValueError:
-            errors.append(f"Invalid format for {field}. Expected {rules['type'].__name__}.")
+            raise ValueError(f"{field['title']} must be a finite number.") from None
+    elif kind == "date":
+        try:
+            # Round-tripping through ISO format also rejects compact dates and ISO week dates.
+            if date.fromisoformat(text).isoformat() != text:
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{column} must be a calendar date in YYYY-MM-DD format.") from None
+    elif kind == "date-time":
+        value = text.upper()
+        if not validate_rfc3339(value):
+            raise ValueError(f"{column} must be an RFC 3339 timestamp with a timezone.")
+    elif kind == "boolean":
+        if text.lower() in ("true", "1"):
+            value = True
+        elif text.lower() in ("false", "0"):
+            value = False
+        else:
+            raise ValueError(f"{column} must be a boolean.")
+    elif kind != "string":
+        raise ValueError(f"Unknown input type for {column}: {kind}")
+    if "enum" in field:
+        # Legacy choice cells may have padding; a blank cell represents a missing optional value.
+        if isinstance(value, str):
+            value = value.strip()
+        if value != "" and value not in field["enum"]:
+            raise ValueError(f"{column} must be one of the configured choices.")
+    if "minLength" in field and len(value) < field["minLength"]:
+        raise ValueError(f"{field['title']} is too short.")
+    if "minimum" in field and value < field["minimum"]:
+        raise ValueError(f"{field['title']} must be at least {field['minimum']}.")
+    if "maximum" in field and value > field["maximum"]:
+        raise ValueError(f"{field['title']} must be at most {field['maximum']}.")
+    return value
+
+
+def validate_and_transform(form, fields):
+    """Read Flask's submitted controls using the configured fields. Return a record and any errors."""
+    record = {}
+    errors = []
+    for name in form:
+        if name not in fields:
+            errors.append(f"Unrecognized reporting field: {name}")
+        # A normal HTML control sends one value. Taking only the first would drop data.
+        elif len(form.getlist(name)) != 1:
+            errors.append(f"Multiple values supplied for {name}.")
+    for name, field in fields.items():
+        if not field.get("visible", True) and name in form:
+            errors.append(f"{name} cannot be supplied by the reporter.")
             continue
-
-        # Controlled Values validation
-        if "choices" in rules and validated[field] not in rules["choices"]:
-            errors.append(f"{field} must be one of: {', '.join(rules['choices'])}.")
-
-    return validated, errors
+        text = form.get(name, "").strip()
+        if not text:
+            if field.get("generate") == "incident-id":
+                # A random identifier contains no personal information from the report.
+                text = f"INC-{uuid4().hex[:8].upper()}"
+            elif field.get("generate") == "today":
+                text = date.today().isoformat()
+            elif "default" in field:
+                text = str(field["default"])
+            elif field.get("required"):
+                errors.append(f"{field['title']} is required.")
+        if text:
+            try:
+                record[name] = parse_value(name, text, field)
+            except ValueError as exc:
+                errors.append(str(exc))
+    return record, errors

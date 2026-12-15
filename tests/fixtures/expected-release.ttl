@@ -1,0 +1,45 @@
+@prefix data: <http://fieldlab2.org/data/> .
+@prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
+@prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
+@prefix schema: <http://schema.org/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix safeline: <urn:safeline:extension:> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+data:TEST a hds:Incident ;
+    dcterms:description "test-short_desc" ;
+    safeline:dateReportReceived "2024-02-29"^^xsd:date ;
+    safeline:dateReportRecorded "2024-02-29"^^xsd:date ;
+    schema:location data:location_TEST ;
+    safeline:hasPerpetrator data:perp_TEST ;
+    safeline:hasSource data:publication_TEST ;
+    safeline:hasVictim data:victim_TEST ;
+    safeline:incidentDate "2024-02-29"^^xsd:date ;
+    hds:incidentDomain hds:sexualViolence ;
+    safeline:inputBy "test-input_by" ;
+    safeline:organisationId "test-org_id" ;
+    safeline:temporal "Night" ;
+    hds:victimCount 2 ;
+    safeline:violenceType "Sexual Assault" .
+
+data:location_TEST a dcterms:Location ;
+    geo:lat "23.0"^^xsd:float ;
+    geo:long "12.0"^^xsd:float ;
+    safeline:camp "test-camp" ;
+    safeline:country "test-country" ;
+    safeline:state "test-state" ;
+    safeline:town "test-town" ;
+    safeline:village "test-village" .
+
+data:perp_TEST a safeline:Perpetrator ;
+    safeline:affiliation "test-perp_affiliation" ;
+    safeline:numberOfPerpetrators 1 .
+
+data:publication_TEST a safeline:Publication ;
+    schema:datePublished "2024-02-29"^^xsd:date ;
+    safeline:publicationType "test-pub_type" ;
+    safeline:url "test-pub_link" .
+
+data:victim_TEST a safeline:Victim ;
+    safeline:age 35 ;
+    safeline:gender "Unknown" .

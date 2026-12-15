@@ -1,0 +1,108 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+# A SHACL shape selects resources and checks their values. sh:targetClass
+# selects instances of a class; sh:targetSubjectsOf selects nodes already
+# carrying the property. sh:path names the field. sh:maxCount 1 permits
+# zero or one value; sh:in lists allowed values. Brackets group a nested rule.
+@prefix shape: <urn:safeline:shapes:v1:> .
+@prefix hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#> .
+@prefix geo: <http://www.w3.org/2003/01/geo/wgs84_pos#> .
+@prefix schema: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix safeline: <urn:safeline:extension:> .
+
+# Incident type, victim count and classification
+shape:incident a sh:NodeShape ;
+    sh:targetClass hds:Incident ;
+    sh:targetSubjectsOf hds:victimCount, hds:incidentDomain ;
+    sh:class hds:Incident ;
+    sh:property [
+        sh:path hds:victimCount ;
+        sh:minInclusive 0 ;
+        sh:maxCount 1
+    ] ;
+    sh:property [
+        sh:path hds:incidentDomain ;
+        sh:in (hds:sexualViolence) ;
+        sh:maxCount 1
+    ] ;
+    sh:property [
+        sh:path safeline:incidentDate ;
+        sh:datatype xsd:date ;
+        sh:maxCount 1
+    ] .
+
+# Incident details and reporting dates
+shape:violenceType sh:targetClass hds:Incident ;
+    sh:path safeline:violenceType ;
+    sh:in ("Rape" "Sexual Assault" "Physical Harassment" "Verbal Harassment" "Domestic Violence" "Other") .
+
+shape:timeRange sh:targetClass hds:Incident ;
+    sh:path safeline:temporal ;
+    sh:in ("Morning" "Afternoon" "Evening" "Night" "Unknown") .
+
+shape:received a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:dateReportReceived ;
+    sh:path safeline:dateReportReceived ;
+    sh:datatype xsd:date ;
+    sh:maxCount 1 .
+
+shape:recorded a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:dateReportRecorded ;
+    sh:path safeline:dateReportRecorded ;
+    sh:datatype xsd:date ;
+    sh:maxCount 1 .
+
+# targetClass tells the form which entity owns a reused standard field.
+# targetSubjectsOf still validates the value even on an incorrectly typed node.
+# Location coordinates
+shape:latitude a sh:PropertyShape ;
+    sh:targetClass dcterms:Location ;
+    sh:targetSubjectsOf geo:lat ;
+    sh:path geo:lat ;
+    sh:datatype xsd:float ;
+    sh:minInclusive -90 ;
+    sh:maxInclusive 90 ;
+    sh:maxCount 1 ;
+    sh:message "Latitude must be a finite number between -90 and 90 degrees." .
+
+shape:longitude a sh:PropertyShape ;
+    sh:targetClass dcterms:Location ;
+    sh:targetSubjectsOf geo:long ;
+    sh:path geo:long ;
+    sh:datatype xsd:float ;
+    sh:minInclusive -180 ;
+    sh:maxInclusive 180 ;
+    sh:maxCount 1 ;
+    sh:message "Longitude must be a finite number between -180 and 180 degrees." .
+
+# Victim details. SafeLine accepts ages in completed years up to 130.
+shape:age a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:age ;
+    sh:path safeline:age ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 0 ;
+    sh:maxInclusive 130 ;
+    sh:maxCount 1 ;
+    sh:message "Victim age must be a single whole number between 0 and 130 years." .
+
+shape:gender sh:targetClass safeline:Victim ;
+    sh:path safeline:gender ;
+    sh:in ("Female" "Male" "Non-binary" "Unknown") .
+
+# Perpetrator count
+shape:perpetrators a sh:PropertyShape ;
+    sh:targetSubjectsOf safeline:numberOfPerpetrators ;
+    sh:path safeline:numberOfPerpetrators ;
+    sh:datatype xsd:integer ;
+    sh:minInclusive 0 ;
+    sh:maxCount 1 .
+
+# A maxCount without a minCount permits a missing publication date.
+# Publication date
+shape:published a sh:PropertyShape ;
+    sh:targetClass safeline:Publication ;
+    sh:targetSubjectsOf schema:datePublished ;
+    sh:path schema:datePublished ;
+    sh:datatype xsd:date ;
+    sh:maxCount 1 .

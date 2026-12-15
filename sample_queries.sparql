@@ -1,91 +1,61 @@
-# ========================================
-# Query 1: Count incidents by type
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
+# Run each SELECT separately. These examples use the bundled HDS profile.
+# GRAPH ?release keeps counts separate for each AllegroGraph publication.
 
-SELECT ?incidentType (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:incidentType ?incidentType .
-}
-GROUP BY ?incidentType
-ORDER BY DESC(?count)
+# COUNT(DISTINCT ...) counts each incident once per category, even if another link repeats.
+# Incidents by violence category
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
+SELECT ?release ?category (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:violenceType ?category . } }
+GROUP BY ?release ?category
 
-# ========================================
-# Query 2: Count incidents by location
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?location (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasLocation ?loc .
-  ?loc sord:locationName ?location .
-}
-GROUP BY ?location
-ORDER BY DESC(?count)
-
-# ========================================
-# Query 3: Count victims by gender
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?gender (SUM(?numVictims) AS ?totalVictims)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasVictim ?victim .
-  ?victim sord:gender ?gender ;
-          sord:numberOfVictims ?numVictims .
-}
-GROUP BY ?gender
-ORDER BY DESC(?totalVictims)
-
-# ========================================
-# Query 4: Count incidents by perpetrator affiliation
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?affiliation (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:hasPerpetrator ?perp .
-  ?perp sord:affiliation ?affiliation .
-}
-GROUP BY ?affiliation
-ORDER BY DESC(?count)
-
-# ========================================
-# Query 5: Incidents by year (timeline)
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
-
-SELECT ?year (COUNT(?incident) AS ?count)
-WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:incidentDate ?date .
-  BIND(SUBSTR(?date, 1, 4) AS ?year)
-  FILTER(REGEX(?year, "^[0-9]{4}$"))
-}
-GROUP BY ?year
-ORDER BY ?year
-
-# ========================================
-# Query 6: Get all incidents with complete information
-# ========================================
-PREFIX sord: <http://fieldlab2.org/ontology/sord#>
+# A slash follows two links: from the incident to its location, then to that location’s town.
+# Incidents by town
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
 PREFIX schema: <http://schema.org/>
+SELECT ?release ?town (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; schema:location/safeline:town ?town . } }
+GROUP BY ?release ?town
 
-SELECT ?recordId ?date ?type ?location ?numVictims ?affiliation
+# Incidents by recorded victim gender. The CSV gives one gender per record,
+# so its incident-level victim count cannot be apportioned among individuals.
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
+SELECT ?release ?gender (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasVictim/safeline:gender ?gender . } }
+GROUP BY ?release ?gender
+
+# Incidents by reported perpetrator affiliation
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
+SELECT ?release ?affiliation (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:hasPerpetrator/safeline:affiliation ?affiliation . } }
+GROUP BY ?release ?affiliation
+
+# BIND gives the calculated year a variable name for grouping.
+# Incidents by calendar year
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
+SELECT ?release ?year (COUNT(DISTINCT ?incident) AS ?incidents)
+WHERE { GRAPH ?release { ?incident a hds:Incident ; safeline:incidentDate ?date . BIND(YEAR(?date) AS ?year) } }
+GROUP BY ?release ?year
+ORDER BY ?release ?year
+
+# OPTIONAL leaves an unrecorded value empty without removing the incident from the results.
+# Incident details including incomplete records
+PREFIX hds: <https://vodan-development.github.io/HDS-Centralized-Common-Data-Model/hds-cdm.ttl#>
+PREFIX safeline: <urn:safeline:extension:>
+PREFIX schema: <http://schema.org/>
+SELECT ?release ?incident ?date ?category ?town ?victims ?affiliation
 WHERE {
-  ?incident a sord:SexualViolenceIncident ;
-            sord:recordId ?recordId ;
-            sord:incidentDate ?date ;
-            sord:incidentType ?type ;
-            sord:hasLocation ?loc ;
-            sord:hasVictim ?victim ;
-            sord:hasPerpetrator ?perp .
-  ?loc sord:locationName ?location .
-  ?victim sord:numberOfVictims ?numVictims .
-  ?perp sord:affiliation ?affiliation .
+  GRAPH ?release {
+    ?incident a hds:Incident .
+    OPTIONAL { ?incident safeline:incidentDate ?date }
+    OPTIONAL { ?incident safeline:violenceType ?category }
+    OPTIONAL { ?incident schema:location/safeline:town ?town }
+    OPTIONAL { ?incident hds:victimCount ?victims }
+    OPTIONAL { ?incident safeline:hasPerpetrator/safeline:affiliation ?affiliation }
+  }
 }
 LIMIT 100
